@@ -1,18 +1,154 @@
 import * as THREE from 'three';
+
+const kalidoUrl = ['https:', '', 'cdn.jsdelivr.net', 'npm', 'kalidokit@1.1.5', 'dist', 'kalidokit.es.js'].join('/');
+const Kalidokit = await import(kalidoUrl);
+
+const rigRotation = (vrm, boneName, rotation = { x: 0, y: 0, z: 0 }, dampener = 1, lerpAmount = 0.35) => {
+  if (!vrm || !rotation) return;
+  const bone = vrm.humanoid.getNormalizedBoneNode(boneName);
+  if (!bone) return;
+  const euler = new THREE.Euler(rotation.x * dampener, rotation.y * dampener, rotation.z * dampener, 'XYZ');
+  const quat = new THREE.Quaternion().setFromEuler(euler);
+  bone.quaternion.slerp(quat, lerpAmount);
+};
+
+const rigPosition = (vrm, boneName, position = { x: 0, y: 0, z: 0 }, dampener = 1, lerpAmount = 0.3) => {
+  if (!vrm || !position) return;
+  const bone = vrm.humanoid.getNormalizedBoneNode(boneName);
+  if (!bone) return;
+  const vector = new THREE.Vector3(position.x * dampener, position.y * dampener, -position.z * dampener);
+  bone.position.lerp(vector, lerpAmount);
+};
+
+export function animateVRM(vrm, results, video) {
+  const faceLandmarks = results.faceLandmarks?.[0];
+  const poseLandmarks = results.poseLandmarks?.[0];
+  const poseWorldLandmarks = results.poseWorldLandmarks?.[0];
+  const leftHandLandmarks = results.leftHandLandmarks?.[0];
+  const rightHandLandmarks = results.rightHandLandmarks?.[0];
+
+  // 1. Face: Head, Blinks, Eye Gaze & Vowel Mouth Shapes
+  if (faceLandmarks) {
+    const riggedFace = Kalidokit.Face.solve(faceLandmarks, {
+      runtime: 'mediapipe',
+      video: video,
+      smoothBlink: true,
+      blinkSettings: [0.25, 0.75]
+    });
+
+    if (riggedFace) {
+      rigRotation(vrm, 'neck', riggedFace.head, 0.7, 0.35);
+
+      const exp = vrm.expressionManager;
+      exp.setValue('blinkLeft', THREE.MathUtils.lerp(exp.getValue('blinkLeft') || 0, 1 - riggedFace.eye.l, 0.5));
+      exp.setValue('blinkRight', THREE.MathUtils.lerp(exp.getValue('blinkRight') || 0, 1 - riggedFace.eye.r, 0.5));
+
+      const mouth = riggedFace.mouth.shape;
+      exp.setValue('aa', THREE.MathUtils.lerp(exp.getValue('aa') || 0, mouth.A, 0.5));
+      exp.setValue('ih', THREE.MathUtils.lerp(exp.getValue('ih') || 0, mouth.I, 0.5));
+      exp.setValue('ou', THREE.MathUtils.lerp(exp.getValue('ou') || 0, mouth.U, 0.5));
+      exp.setValue('ee', THREE.MathUtils.lerp(exp.getValue('ee') || 0, mouth.E, 0.5));
+      exp.setValue('oh', THREE.MathUtils.lerp(exp.getValue('oh') || 0, mouth.O, 0.5));
+
+      if (vrm.lookAt) {
+        vrm.lookAt.yaw = THREE.MathUtils.radToDeg(riggedFace.pupil.x) * 0.5;
+        vrm.lookAt.pitch = THREE.MathUtils.radToDeg(riggedFace.pupil.y) * 0.5;
+      }
+    }
+  }
+
+  // 2. Full Body & Arms Pose
+  if (poseLandmarks && poseWorldLandmarks) {
+    const riggedPose = Kalidokit.Pose.solve(poseWorldLandmarks, poseLandmarks, {
+      runtime: 'mediapipe',
+      video: video
+    });
+
+    if (riggedPose) {
+      rigRotation(vrm, 'hips', riggedPose.Hips.rotation, 0.7);
+      rigPosition(vrm, 'hips', {
+        x: riggedPose.Hips.position.x,
+        y: riggedPose.Hips.position.y + 1,
+        z: -riggedPose.Hips.position.z
+      }, 1, 0.07);
+
+      rigRotation(vrm, 'chest', riggedPose.Spine, 0.25, 0.3);
+      rigRotation(vrm, 'spine', riggedPose.Spine, 0.45, 0.3);
+
+      rigRotation(vrm, 'rightUpperArm', riggedPose.RightUpperArm, 1, 0.35);
+      rigRotation(vrm, 'rightLowerArm', riggedPose.RightLowerArm, 1, 0.35);
+      rigRotation(vrm, 'leftUpperArm', riggedPose.LeftUpperArm, 1, 0.35);
+      rigRotation(vrm, 'leftLowerArm', riggedPose.LeftLowerArm, 1, 0.35);
+
+      rigRotation(vrm, 'leftUpperLeg', riggedPose.LeftUpperLeg, 1, 0.3);
+      rigRotation(vrm, 'leftLowerLeg', riggedPose.LeftLowerLeg, 1, 0.3);
+      rigRotation(vrm, 'rightUpperLeg', riggedPose.RightUpperLeg, 1, 0.3);
+      rigRotation(vrm, 'rightLowerLeg', riggedPose.RightLowerLeg, 1, 0.3);
+    }
+  }
+
+  // 3. Left Hand & Fingers
+  if (leftHandLandmarks) {
+    const h = Kalidokit.Hand.solve(leftHandLandmarks, 'Left');
+    if (h) {
+      rigRotation(vrm, 'leftHand', h.LeftWrist);
+      rigRotation(vrm, 'leftRingProximal', h.LeftRingProximal);
+      rigRotation(vrm, 'leftRingIntermediate', h.LeftRingIntermediate);
+      rigRotation(vrm, 'leftRingDistal', h.LeftRingDistal);
+      rigRotation(vrm, 'leftIndexProximal', h.LeftIndexProximal);
+      rigRotation(vrm, 'leftIndexIntermediate', h.LeftIndexIntermediate);
+      rigRotation(vrm, 'leftIndexDistal', h.LeftIndexDistal);
+      rigRotation(vrm, 'leftMiddleProximal', h.LeftMiddleProximal);
+      rigRotation(vrm, 'leftMiddleIntermediate', h.LeftMiddleIntermediate);
+      rigRotation(vrm, 'leftMiddleDistal', h.LeftMiddleDistal);
+      rigRotation(vrm, 'leftThumbProximal', h.LeftThumbProximal);
+      rigRotation(vrm, 'leftThumbIntermediate', h.LeftThumbIntermediate);
+      rigRotation(vrm, 'leftThumbDistal', h.LeftThumbDistal);
+      rigRotation(vrm, 'leftLittleProximal', h.LeftLittleProximal);
+      rigRotation(vrm, 'leftLittleIntermediate', h.LeftLittleIntermediate);
+      rigRotation(vrm, 'leftLittleDistal', h.LeftLittleDistal);
+    }
+  }
+
+  // 4. Right Hand & Fingers
+  if (rightHandLandmarks) {
+    const h = Kalidokit.Hand.solve(rightHandLandmarks, 'Right');
+    if (h) {
+      rigRotation(vrm, 'rightHand', h.RightWrist);
+      rigRotation(vrm, 'rightRingProximal', h.RightRingProximal);
+      rigRotation(vrm, 'rightRingIntermediate', h.RightRingIntermediate);
+      rigRotation(vrm, 'rightRingDistal', h.RightRingDistal);
+      rigRotation(vrm, 'rightIndexProximal', h.RightIndexProximal);
+      rigRotation(vrm, 'rightIndexIntermediate', h.RightIndexIntermediate);
+      rigRotation(vrm, 'rightIndexDistal', h.RightIndexDistal);
+      rigRotation(vrm, 'rightMiddleProximal', h.RightMiddleProximal);
+      rigRotation(vrm, 'rightMiddleIntermediate', h.RightMiddleIntermediate);
+      rigRotation(vrm, 'rightMiddleDistal', h.RightMiddleDistal);
+      rigRotation(vrm, 'rightThumbProximal', h.RightThumbProximal);
+      rigRotation(vrm, 'rightThumbIntermediate', h.RightThumbIntermediate);
+      rigRotation(vrm, 'rightThumbDistal', h.RightThumbDistal);
+      rigRotation(vrm, 'rightLittleProximal', h.RightLittleProximal);
+      rigRotation(vrm, 'rightLittleIntermediate', h.RightLittleIntermediate);
+      rigRotation(vrm, 'rightLittleDistal', h.RightLittleDistal);
+    }
+  }
+}
+import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+import { animateVRM } from './rig.js';
 
 const statusEl = document.getElementById('status');
 const setStatus = (msg) => { statusEl.textContent = msg; console.log(msg); };
 
 const cdnBase = ['https:', '', 'cdn.jsdelivr.net', 'npm', '@mediapipe', 'tasks-vision@0.10.14'].join('/');
-const modelTaskUrl = atob('aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL21lZGlhcGlwZS1tb2RlbHMvZmFjZV9sYW5kbWFya2VyL2ZhY2VfbGFuZG1hcmtlci9mbG9hdDE2LzEvZmFjZV9sYW5kbWFya2VyLnRhc2s=');
+const holisticModelUrl = atob('aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL21lZGlhcGlwZS1tb2RlbHMvaG9saXN0aWNfbGFuZG1hcmtlci9ob2xpc3RpY19sYW5kbWFya2VyL2Zsb2F0MTYvMS9ob2xpc3RpY19sYW5kbWFya2VyLnRhc2s=');
 
-const { FaceLandmarker, FilesetResolver } = await import(cdnBase + '/vision_bundle.mjs');
+const { HolisticLandmarker, FilesetResolver } = await import(cdnBase + '/vision_bundle.mjs');
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.05, 50);
-camera.position.set(0, 1.35, 1.4);
+camera.position.set(0, 1.15, 2.2);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -26,7 +162,7 @@ scene.add(new THREE.AmbientLight(0xffffff, 1.2));
 
 const clock = new THREE.Clock();
 let currentVrm = null;
-let faceLandmarker = null;
+let holisticLandmarker = null;
 let lastVideoTime = -1;
 const video = document.getElementById('webcam');
 
@@ -34,30 +170,10 @@ function animate() {
   requestAnimationFrame(animate);
   const delta = clock.getDelta();
 
-  if (faceLandmarker && currentVrm && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+  if (holisticLandmarker && currentVrm && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
-    const results = faceLandmarker.detectForVideo(video, performance.now());
-
-    if (results.faceBlendshapes?.length > 0) {
-      const shapes = Object.fromEntries(
-        results.faceBlendshapes[0].categories.map((c) => [c.categoryName, c.score])
-      );
-      currentVrm.expressionManager.setValue('blinkLeft', shapes.eyeBlinkLeft || 0);
-      currentVrm.expressionManager.setValue('blinkRight', shapes.eyeBlinkRight || 0);
-      currentVrm.expressionManager.setValue('aa', shapes.jawOpen || 0);
-      currentVrm.expressionManager.setValue('happy', ((shapes.mouthSmileLeft || 0) + (shapes.mouthSmileRight || 0)) / 2);
-    }
-
-    if (results.facialTransformationMatrixes?.length > 0) {
-      const matrix = new THREE.Matrix4().fromArray(results.facialTransformationMatrixes[0].data);
-      const euler = new THREE.Euler().setFromRotationMatrix(matrix);
-      const neck = currentVrm.humanoid.getNormalizedBoneNode('neck');
-      if (neck) {
-        neck.rotation.x = THREE.MathUtils.lerp(neck.rotation.x, -euler.x * 0.7, 0.3);
-        neck.rotation.y = THREE.MathUtils.lerp(neck.rotation.y, -euler.y * 0.7, 0.3);
-        neck.rotation.z = THREE.MathUtils.lerp(neck.rotation.z, euler.z * 0.7, 0.3);
-      }
-    }
+    const results = holisticLandmarker.detectForVideo(video, performance.now());
+    animateVRM(currentVrm, results, video);
   }
 
   if (currentVrm) currentVrm.update(delta);
@@ -77,7 +193,6 @@ loader.load(
     VRMUtils.removeUnnecessaryJoints(gltf.scene);
     VRMUtils.rotateVRM0(vrm);
 
-    // Relax arms down from default T-pose
     const leftArm = vrm.humanoid.getNormalizedBoneNode('leftUpperArm');
     const rightArm = vrm.humanoid.getNormalizedBoneNode('rightUpperArm');
     if (leftArm) leftArm.rotation.z = 1.2;
@@ -89,9 +204,9 @@ loader.load(
     const box = new THREE.Box3().setFromObject(vrm.scene);
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
-    camera.position.set(center.x, box.max.y - size.y * 0.18, size.y * 0.95);
-    camera.lookAt(center.x, box.max.y - size.y * 0.18, center.z);
-    setStatus('Avatar loaded! Starting camera...');
+    camera.position.set(center.x, center.y + size.y * 0.12, size.y * 1.45);
+    camera.lookAt(center.x, center.y + size.y * 0.1, center.z);
+    setStatus('Avatar loaded! Starting full-body & hand tracking...');
   },
   (progress) => {
     if (progress.total > 0) {
@@ -106,19 +221,17 @@ loader.load(
 async function initTracking() {
   try {
     const vision = await FilesetResolver.forVisionTasks(cdnBase + '/wasm');
-    faceLandmarker = await FaceLandmarker.createFromOptions(vision, {
+    holisticLandmarker = await HolisticLandmarker.createFromOptions(vision, {
       baseOptions: {
-        modelAssetPath: modelTaskUrl,
+        modelAssetPath: holisticModelUrl,
         delegate: 'GPU'
       },
-      outputFaceBlendshapes: true,
-      outputFacialTransformationMatrixes: true,
       runningMode: 'VIDEO'
     });
 
     const stream = await navigator.mediaDevices.getUserMedia({ video: true });
     video.srcObject = stream;
-    setStatus('Tracking active!');
+    setStatus('Full-body, hand & face tracking active!');
   } catch (err) {
     setStatus('Camera/Tracking error: ' + err.message);
   }
@@ -131,3 +244,4 @@ window.addEventListener('resize', () => {
 });
 
 initTracking();
+
