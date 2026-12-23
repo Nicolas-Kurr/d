@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { animateVRM } from './rig.js?v=5';
+import { animateVRM } from './rig.js?v=6';
 
 const statusEl = document.getElementById('status');
 const setStatus = (msg) => { statusEl.textContent = msg; console.log(msg); };
@@ -33,12 +33,12 @@ const video = document.getElementById('webcam');
 
 function animate() {
   requestAnimationFrame(animate);
-  const delta = clock.getDelta();
+  const delta = Math.min(clock.getDelta(), 0.05);
 
   if (holisticLandmarker && currentVrm && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
     const results = holisticLandmarker.detectForVideo(video, performance.now());
-    animateVRM(currentVrm, results, video);
+    animateVRM(currentVrm, results, video, delta);
   }
 
   if (currentVrm) currentVrm.update(delta);
@@ -71,7 +71,7 @@ loader.load(
     const center = box.getCenter(new THREE.Vector3());
     camera.position.set(center.x, center.y + size.y * 0.12, size.y * 1.45);
     camera.lookAt(center.x, center.y + size.y * 0.1, center.z);
-    setStatus('Avatar loaded! Starting full-body & hand tracking...');
+    setStatus('Avatar loaded! Starting HD tracking...');
   },
   (progress) => {
     if (progress.total > 0) {
@@ -91,12 +91,20 @@ async function initTracking() {
         modelAssetPath: holisticModelUrl,
         delegate: 'GPU'
       },
-      runningMode: 'VIDEO'
+      runningMode: 'VIDEO',
+      outputFaceBlendshapes: true,
+      minFaceDetectionConfidence: 0.4,
+      minFacePresenceConfidence: 0.4,
+      minPoseDetectionConfidence: 0.4,
+      minPosePresenceConfidence: 0.4,
+      minHandLandmarksConfidence: 0.35
     });
 
-    const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }
+    });
     video.srcObject = stream;
-    setStatus('Full-body, hand & face tracking active!');
+    setStatus('Pristine face, hand & body tracking active!');
   } catch (err) {
     setStatus('Camera/Tracking error: ' + err.message);
   }
