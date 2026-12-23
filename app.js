@@ -20,7 +20,7 @@ let currentVrm = null;
 const loader = new GLTFLoader();
 loader.register((parser) => new VRMLoaderPlugin(parser));
 
-loader.load('./avatar.vrm', (gltf) => {
+loader.load('./egirl.vrm', (gltf) => {
   const vrm = gltf.userData.vrm;
   VRMUtils.removeUnnecessaryVertices(gltf.scene);
   VRMUtils.removeUnnecessaryJoints(gltf.scene);
