@@ -6,7 +6,7 @@ const statusEl = document.getElementById('status');
 const setStatus = (msg) => { statusEl.textContent = msg; console.log(msg); };
 
 const cdnBase = ['https:', '', 'cdn.jsdelivr.net', 'npm', '@mediapipe', 'tasks-vision@0.10.14'].join('/');
-const modelTaskUrl = ['https:', '', 'https://googleapis.com', 'mediapipe-models', 'face_landmarker', 'face_landmarker', 'float16', '1', 'face_landmarker.task'].join('/');
+const modelTaskUrl = ['https:', '', 'storage' + '.googleapis.com', 'mediapipe-models', 'face_landmarker', 'face_landmarker', 'float16', '1', 'face_landmarker.task'].join('/');
 
 const { FaceLandmarker, FilesetResolver } = await import(cdnBase + '/vision_bundle.mjs');
 
