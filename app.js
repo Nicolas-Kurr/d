@@ -1,11 +1,18 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { FaceLandmarker, FilesetResolver } from 'https://jsdelivr.net';
+
+const statusEl = document.getElementById('status');
+const setStatus = (msg) => { statusEl.textContent = msg; console.log(msg); };
+
+const cdnBase = ['https:', '', 'cdn.jsdelivr.net', 'npm', '@mediapipe', 'tasks-vision@0.10.14'].join('/');
+const modelTaskUrl = ['https:', '', 'https://googleapis.com', 'mediapipe-models', 'face_landmarker', 'face_landmarker', 'float16', '1', 'face_landmarker.task'].join('/');
+
+const { FaceLandmarker, FilesetResolver } = await import(cdnBase + '/vision_bundle.mjs');
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.05, 50);
-camera.position.set(0, 1.35, 1.5);
+camera.position.set(0, 1.35, 1.4);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -17,7 +24,6 @@ light.position.set(1, 2, 2);
 scene.add(light);
 scene.add(new THREE.AmbientLight(0xffffff, 1.2));
 
-// Start render loop immediately so we see everything in real time
 const clock = new THREE.Clock();
 let currentVrm = null;
 let faceLandmarker = null;
@@ -59,47 +65,43 @@ function animate() {
 }
 animate();
 
-// Load the VRM and log exact progress
-console.log('Starting to load egirl.vrm...');
+setStatus('Loading egirl.vrm...');
 const loader = new GLTFLoader();
 loader.register((parser) => new VRMLoaderPlugin(parser));
 
 loader.load(
   './egirl.vrm',
   (gltf) => {
-    console.log('egirl.vrm loaded successfully!', gltf);
     const vrm = gltf.userData.vrm;
     VRMUtils.removeUnnecessaryVertices(gltf.scene);
     VRMUtils.removeUnnecessaryJoints(gltf.scene);
-    vrm.scene.rotation.y = Math.PI;
+    VRMUtils.rotateVRM0(vrm); // Automatically faces both VRM 0.0 and VRM 1.0 models toward camera
     scene.add(vrm.scene);
     currentVrm = vrm;
 
-    // Auto-frame the camera directly onto the avatar's upper body/head
     const box = new THREE.Box3().setFromObject(vrm.scene);
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
     camera.position.set(center.x, box.max.y - size.y * 0.18, size.y * 0.95);
     camera.lookAt(center.x, box.max.y - size.y * 0.18, center.z);
+    setStatus('Avatar loaded! Starting camera...');
   },
   (progress) => {
     if (progress.total > 0) {
-      console.log(`Loading model: ${Math.round((progress.loaded / progress.total) * 100)}%`);
+      setStatus(`Loading egirl.vrm: ${Math.round((progress.loaded / progress.total) * 100)}%`);
     }
   },
   (error) => {
-    console.error('Failed to load egirl.vrm:', error);
+    setStatus('Error loading egirl.vrm: ' + error.message);
   }
 );
 
 async function initTracking() {
   try {
-    const vision = await FilesetResolver.forVisionTasks(
-      'https://jsdelivr.net'
-    );
+    const vision = await FilesetResolver.forVisionTasks(cdnBase + '/wasm');
     faceLandmarker = await FaceLandmarker.createFromOptions(vision, {
       baseOptions: {
-        modelAssetPath: 'https://googleapis.com',
+        modelAssetPath: modelTaskUrl,
         delegate: 'GPU'
       },
       outputFaceBlendshapes: true,
@@ -109,9 +111,9 @@ async function initTracking() {
 
     const stream = await navigator.mediaDevices.getUserMedia({ video: true });
     video.srcObject = stream;
-    console.log('Webcam and face tracking active!');
+    setStatus('Tracking active!');
   } catch (err) {
-    console.error('Tracking setup error:', err);
+    setStatus('Camera/Tracking error: ' + err.message);
   }
 }
 
@@ -122,4 +124,3 @@ window.addEventListener('resize', () => {
 });
 
 initTracking();
-
