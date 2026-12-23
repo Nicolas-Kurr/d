@@ -4,20 +4,27 @@
   <meta charset="UTF-8" />
   <title>Browser VTuber</title>
   <style>
-    body { margin: 0; overflow: hidden; background: #1a1a2e; }
-    #webcam { position: absolute; bottom: 10px; right: 10px; width: 200px; transform: scaleX(-1); border-radius: 8px; }
+    body { margin: 0; overflow: hidden; background: #1a1a2e; font-family: sans-serif; }
+    #webcam { position: absolute; bottom: 10px; right: 10px; width: 200px; transform: scaleX(-1); border-radius: 8px; border: 2px solid #ff79c6; }
+    #status { position: absolute; top: 12px; left: 12px; background: rgba(0,0,0,0.75); color: #ff79c6; padding: 10px 14px; border-radius: 8px; font-size: 14px; z-index: 10; }
   </style>
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://jsdelivr.net",
-        "three/addons/": "https://jsdelivr.net",
-        "@pixiv/three-vrm": "https://jsdelivr.net"
+  <script>
+    const cdn = ['https:', '', 'cdn.jsdelivr.net', 'npm'].join('/');
+    const map = {
+      imports: {
+        "three": cdn + "/three@0.169.0/build/three.module.js",
+        "three/addons/": cdn + "/three@0.169.0/examples/jsm/",
+        "@pixiv/three-vrm": cdn + "/@pixiv/three-vrm@3.1.5/lib/three-vrm.module.min.js"
       }
-    }
+    };
+    const s = document.createElement('script');
+    s.type = 'importmap';
+    s.textContent = JSON.stringify(map);
+    document.head.appendChild(s);
   </script>
 </head>
 <body>
+  <div id="status">Starting up...</div>
   <video id="webcam" autoplay playsinline></video>
   <script type="module" src="./app.js"></script>
 </body>
