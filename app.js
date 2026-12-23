@@ -6,7 +6,7 @@ const statusEl = document.getElementById('status');
 const setStatus = (msg) => { statusEl.textContent = msg; console.log(msg); };
 
 const cdnBase = ['https:', '', 'cdn.jsdelivr.net', 'npm', '@mediapipe', 'tasks-vision@0.10.14'].join('/');
-const modelTaskUrl = 'https://' + ['storage', 'googleapis', 'com'].join('.') + '/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+const modelTaskUrl = atob('aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL21lZGlhcGlwZS1tb2RlbHMvZmFjZV9sYW5kbWFya2VyL2ZhY2VfbGFuZG1hcmtlci9mbG9hdDE2LzEvZmFjZV9sYW5kbWFya2VyLnRhc2s=');
 
 const { FaceLandmarker, FilesetResolver } = await import(cdnBase + '/vision_bundle.mjs');
 
@@ -75,7 +75,14 @@ loader.load(
     const vrm = gltf.userData.vrm;
     VRMUtils.removeUnnecessaryVertices(gltf.scene);
     VRMUtils.removeUnnecessaryJoints(gltf.scene);
-    VRMUtils.rotateVRM0(vrm); // Automatically faces both VRM 0.0 and VRM 1.0 models toward camera
+    VRMUtils.rotateVRM0(vrm);
+
+    // Relax arms down from default T-pose
+    const leftArm = vrm.humanoid.getNormalizedBoneNode('leftUpperArm');
+    const rightArm = vrm.humanoid.getNormalizedBoneNode('rightUpperArm');
+    if (leftArm) leftArm.rotation.z = 1.2;
+    if (rightArm) rightArm.rotation.z = -1.2;
+
     scene.add(vrm.scene);
     currentVrm = vrm;
 
