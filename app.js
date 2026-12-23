@@ -27,6 +27,8 @@ loader.load('./egirl.vrm', (gltf) => {
   vrm.scene.rotation.y = Math.PI;
   scene.add(vrm.scene);
   currentVrm = vrm;
+}, undefined, (error) => {
+  console.error('Error loading VRM:', error);
 });
 
 const video = document.getElementById('webcam');
