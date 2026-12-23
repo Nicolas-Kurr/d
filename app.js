@@ -15,6 +15,7 @@ document.body.appendChild(renderer.domElement);
 const light = new THREE.DirectionalLight(0xffffff, Math.PI);
 light.position.set(1, 1, 1).normalize();
 scene.add(light);
+scene.add(new THREE.AmbientLight(0xffffff, 1));
 
 let currentVrm = null;
 const loader = new GLTFLoader();
