@@ -1,7 +1,8 @@
-import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { FaceLandmarker, FilesetResolver } from 'https://jsdelivr.net';
+const CDN = 'https://' + 'esm.sh';
+const THREE = await import(CDN + '/three@0.169.0');
+const { GLTFLoader } = await import(CDN + '/three@0.169.0/examples/jsm/loaders/GLTFLoader.js');
+const { VRMLoaderPlugin, VRMUtils } = await import(CDN + '/@pixiv/three-vrm@3.1.5?deps=three@0.169.0');
+const { FaceLandmarker, FilesetResolver } = await import(CDN + '/@mediapipe/tasks-vision@0.10.14');
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(30, window.innerWidth / window.innerHeight, 0.1, 20);
@@ -36,12 +37,13 @@ const video = document.getElementById('webcam');
 let faceLandmarker = null;
 
 async function initTracking() {
-  const vision = await FilesetResolver.forVisionTasks(
-    'https://jsdelivr.net'
-  );
+  const wasmUrl = 'https://' + 'cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
+  const modelUrl = 'https://' + 'https://googleapis.com';
+
+  const vision = await FilesetResolver.forVisionTasks(wasmUrl);
   faceLandmarker = await FaceLandmarker.createFromOptions(vision, {
     baseOptions: {
-      modelAssetPath: 'https://googleapis.com',
+      modelAssetPath: modelUrl,
       delegate: 'GPU'
     },
     outputFaceBlendshapes: true,
