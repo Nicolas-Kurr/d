@@ -7,6 +7,15 @@
     body { margin: 0; overflow: hidden; background: #1a1a2e; }
     #webcam { position: absolute; bottom: 10px; right: 10px; width: 200px; transform: scaleX(-1); border-radius: 8px; }
   </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://jsdelivr.net",
+        "three/addons/": "https://jsdelivr.net",
+        "@pixiv/three-vrm": "https://jsdelivr.net"
+      }
+    }
+  </script>
 </head>
 <body>
   <video id="webcam" autoplay playsinline></video>
