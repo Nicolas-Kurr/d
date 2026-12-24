@@ -6,7 +6,7 @@
   <style>
     body { margin: 0; overflow: hidden; background: #1a1a2e; font-family: sans-serif; }
     #webcam { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-    #status { position: absolute; top: 12px; left: 12px; background: rgba(0,0,0,0.75); color: #ff79c6; padding: 10px 14px; border-radius: 8px; font-size: 14px; z-index: 10; }
+    #status { position: absolute; top: 12px; left: 12px; background: rgba(0,0,0,0.75); color: #ff79c6; padding: 10px 14px; border-radius: 8px; font-size: 14px; z-index: 10; transition: opacity 0.2s; }
   </style>
   <script>
     const cdn = ['https:', '', 'cdn.jsdelivr.net', 'npm'].join('/');
@@ -24,8 +24,8 @@
   </script>
 </head>
 <body>
-  <div id="status">Starting up... (Press M to Meow!)</div>
+  <div id="status">Starting up... (M = Meow | H = Hide UI)</div>
   <video id="webcam" autoplay playsinline></video>
-  <script type="module" src="./app.js?v=12"></script>
+  <script type="module" src="./app.js?v=14"></script>
 </body>
 </html>
