@@ -5,7 +5,7 @@
   <title>Browser VTuber</title>
   <style>
     body { margin: 0; overflow: hidden; background: #1a1a2e; font-family: sans-serif; }
-    #webcam { position: absolute; bottom: 10px; right: 10px; width: 200px; transform: scaleX(-1); border-radius: 8px; border: 2px solid #ff79c6; }
+    #webcam { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
     #status { position: absolute; top: 12px; left: 12px; background: rgba(0,0,0,0.75); color: #ff79c6; padding: 10px 14px; border-radius: 8px; font-size: 14px; z-index: 10; }
   </style>
   <script>
@@ -24,8 +24,8 @@
   </script>
 </head>
 <body>
-  <div id="status">Starting up...</div>
+  <div id="status">Starting up... (Press M to Meow!)</div>
   <video id="webcam" autoplay playsinline></video>
-  <script type="module" src="./app.js?v=9"></script>
+  <script type="module" src="./app.js?v=12"></script>
 </body>
 </html>
