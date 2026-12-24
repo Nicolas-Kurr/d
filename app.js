@@ -7,7 +7,8 @@ const statusEl = document.getElementById('status');
 const setStatus = (msg) => { statusEl.textContent = msg; console.log(msg); };
 
 const cdnBase = ['https:', '', 'cdn.jsdelivr.net', 'npm', '@mediapipe', 'tasks-vision@0.10.14'].join('/');
-const modelsBase = ['https:', '', 'storage', 'googleapis', 'com'].join('.').replace('https://googleapis.com', atob('c3RvcmFnZS5nb29nbGVhcGlzLmNvbQ==')) + '/mediapipe-models';
+const modelsBase = atob('aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL21lZGlhcGlwZS1tb2RlbHM=');
+
 
 const faceModelUrl = modelsBase + '/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const handModelUrl = modelsBase + '/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
