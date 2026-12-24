@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { animateVRM } from './rig.js?v=9';
+import { animateVRM, triggerMeow } from './rig.js?v=12';
 
 const statusEl = document.getElementById('status');
 const setStatus = (msg) => { statusEl.textContent = msg; console.log(msg); };
@@ -29,6 +29,21 @@ light.position.set(1, 2, 2);
 scene.add(light);
 scene.add(new THREE.AmbientLight(0xffffff, 1.2));
 
+// Load meow.mp3 from repository root
+const meowAudio = new Audio('./meow.mp3');
+meowAudio.preload = 'auto';
+
+window.addEventListener('keydown', (e) => {
+  const key = e.key.toLowerCase();
+  if (key === 'm' && !e.repeat) {
+    meowAudio.currentTime = 0;
+    meowAudio.play().catch((err) => console.warn('Click page first to enable meow.mp3:', err.message));
+    triggerMeow();
+  } else if (key === 'h' && !e.repeat) {
+    statusEl.style.display = statusEl.style.display === 'none' ? 'block' : 'none';
+  }
+});
+
 const clock = new THREE.Clock();
 let currentVrm = null;
 let faceLandmarker = null;
@@ -41,22 +56,25 @@ function animate() {
   requestAnimationFrame(animate);
   const delta = Math.min(clock.getDelta(), 0.05);
 
-  if (currentVrm && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
-    lastVideoTime = video.currentTime;
-    const now = performance.now();
-    try {
-      const results = {
-        face: faceLandmarker ? faceLandmarker.detectForVideo(video, now) : null,
-        hands: handLandmarker ? handLandmarker.detectForVideo(video, now) : null,
-        pose: poseLandmarker ? poseLandmarker.detectForVideo(video, now) : null
-      };
-      animateVRM(currentVrm, results, video, delta);
-    } catch (err) {
-      console.warn('Frame skipped:', err.message);
+  if (currentVrm) {
+    let results = { face: null, hands: null, pose: null };
+    if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+      lastVideoTime = video.currentTime;
+      const now = performance.now();
+      try {
+        results = {
+          face: faceLandmarker ? faceLandmarker.detectForVideo(video, now) : null,
+          hands: handLandmarker ? handLandmarker.detectForVideo(video, now) : null,
+          pose: poseLandmarker ? poseLandmarker.detectForVideo(video, now) : null
+        };
+      } catch (err) {
+        console.warn('Frame skipped:', err.message);
+      }
     }
+    animateVRM(currentVrm, results, video, delta);
+    currentVrm.update(delta);
   }
 
-  if (currentVrm) currentVrm.update(delta);
   renderer.render(scene, camera);
 }
 animate();
@@ -75,8 +93,8 @@ loader.load(
 
     const leftArm = vrm.humanoid.getNormalizedBoneNode('leftUpperArm');
     const rightArm = vrm.humanoid.getNormalizedBoneNode('rightUpperArm');
-    if (leftArm) leftArm.rotation.z = 1.2;
-    if (rightArm) rightArm.rotation.z = -1.2;
+    if (leftArm) leftArm.rotation.z = 1.25;
+    if (rightArm) rightArm.rotation.z = -1.25;
 
     scene.add(vrm.scene);
     currentVrm = vrm;
@@ -84,9 +102,9 @@ loader.load(
     const box = new THREE.Box3().setFromObject(vrm.scene);
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
-    camera.position.set(center.x, center.y + size.y * 0.12, size.y * 1.45);
-    camera.lookAt(center.x, center.y + size.y * 0.1, center.z);
-    setStatus('Avatar loaded! Initializing Face, Hand & Body AI...');
+    camera.position.set(center.x, center.y + size.y * 0.14, size.y * 1.4);
+    camera.lookAt(center.x, center.y + size.y * 0.12, center.z);
+    setStatus('Avatar loaded! Starting AI tracking...');
   },
   (progress) => {
     if (progress.total > 0) {
@@ -111,16 +129,16 @@ async function initTracking() {
         baseOptions: { modelAssetPath: handModelUrl, delegate: 'GPU' },
         runningMode: 'VIDEO',
         numHands: 2,
-        minHandDetectionConfidence: 0.3,
-        minHandPresenceConfidence: 0.3,
-        minTrackingConfidence: 0.3
+        minHandDetectionConfidence: 0.35,
+        minHandPresenceConfidence: 0.35,
+        minTrackingConfidence: 0.35
       }),
       PoseLandmarker.createFromOptions(vision, {
         baseOptions: { modelAssetPath: poseModelUrl, delegate: 'GPU' },
         runningMode: 'VIDEO',
         numPoses: 1,
-        minPoseDetectionConfidence: 0.4,
-        minPosePresenceConfidence: 0.4
+        minPoseDetectionConfidence: 0.5,
+        minPosePresenceConfidence: 0.5
       })
     ]);
 
@@ -128,7 +146,7 @@ async function initTracking() {
       video: { width: { ideal: 1280 }, height: { ideal: 720 } }
     });
     video.srcObject = stream;
-    setStatus('Face, 2-Hand & Full-Body Tracking Active!');
+    setStatus('Tracking Active! (M = Meow | H = Hide UI)');
   } catch (err) {
     setStatus('Tracking setup error: ' + err.message);
     console.error(err);
