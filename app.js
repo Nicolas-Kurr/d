@@ -1,15 +1,19 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { animateVRM } from './rig.js?v=6';
+import { animateVRM } from './rig.js?v=7';
 
 const statusEl = document.getElementById('status');
 const setStatus = (msg) => { statusEl.textContent = msg; console.log(msg); };
 
 const cdnBase = ['https:', '', 'cdn.jsdelivr.net', 'npm', '@mediapipe', 'tasks-vision@0.10.14'].join('/');
-const holisticModelUrl = atob('aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL21lZGlhcGlwZS1tb2RlbHMvaG9saXN0aWNfbGFuZG1hcmtlci9ob2xpc3RpY19sYW5kbWFya2VyL2Zsb2F0MTYvMS9ob2xpc3RpY19sYW5kbWFya2VyLnRhc2s=');
+const modelsBase = ['https:', '', 'storage', 'googleapis', 'com'].join('.').replace('https://googleapis.com', atob('c3RvcmFnZS5nb29nbGVhcGlzLmNvbQ==')) + '/mediapipe-models';
 
-const { HolisticLandmarker, FilesetResolver } = await import(cdnBase + '/vision_bundle.mjs');
+const faceModelUrl = modelsBase + '/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+const handModelUrl = modelsBase + '/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const poseModelUrl = modelsBase + '/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+
+const { FaceLandmarker, HandLandmarker, PoseLandmarker, FilesetResolver } = await import(cdnBase + '/vision_bundle.mjs');
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.05, 50);
@@ -27,7 +31,9 @@ scene.add(new THREE.AmbientLight(0xffffff, 1.2));
 
 const clock = new THREE.Clock();
 let currentVrm = null;
-let holisticLandmarker = null;
+let faceLandmarker = null;
+let handLandmarker = null;
+let poseLandmarker = null;
 let lastVideoTime = -1;
 const video = document.getElementById('webcam');
 
@@ -35,10 +41,19 @@ function animate() {
   requestAnimationFrame(animate);
   const delta = Math.min(clock.getDelta(), 0.05);
 
-  if (holisticLandmarker && currentVrm && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+  if (currentVrm && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
-    const results = holisticLandmarker.detectForVideo(video, performance.now());
-    animateVRM(currentVrm, results, video, delta);
+    const now = performance.now();
+    try {
+      const results = {
+        face: faceLandmarker ? faceLandmarker.detectForVideo(video, now) : null,
+        hands: handLandmarker ? handLandmarker.detectForVideo(video, now) : null,
+        pose: poseLandmarker ? poseLandmarker.detectForVideo(video, now) : null
+      };
+      animateVRM(currentVrm, results, video, delta);
+    } catch (err) {
+      console.warn('Frame skipped:', err.message);
+    }
   }
 
   if (currentVrm) currentVrm.update(delta);
@@ -71,42 +86,52 @@ loader.load(
     const center = box.getCenter(new THREE.Vector3());
     camera.position.set(center.x, center.y + size.y * 0.12, size.y * 1.45);
     camera.lookAt(center.x, center.y + size.y * 0.1, center.z);
-    setStatus('Avatar loaded! Starting HD tracking...');
+    setStatus('Avatar loaded! Initializing Face, Hand & Body AI...');
   },
   (progress) => {
     if (progress.total > 0) {
       setStatus(`Loading egirl.vrm: ${Math.round((progress.loaded / progress.total) * 100)}%`);
     }
   },
-  (error) => {
-    setStatus('Error loading egirl.vrm: ' + error.message);
-  }
+  (error) => setStatus('Error loading egirl.vrm: ' + error.message)
 );
 
 async function initTracking() {
   try {
     const vision = await FilesetResolver.forVisionTasks(cdnBase + '/wasm');
-    holisticLandmarker = await HolisticLandmarker.createFromOptions(vision, {
-      baseOptions: {
-        modelAssetPath: holisticModelUrl,
-        delegate: 'GPU'
-      },
-      runningMode: 'VIDEO',
-      outputFaceBlendshapes: true,
-      minFaceDetectionConfidence: 0.4,
-      minFacePresenceConfidence: 0.4,
-      minPoseDetectionConfidence: 0.4,
-      minPosePresenceConfidence: 0.4,
-      minHandLandmarksConfidence: 0.35
-    });
+
+    [faceLandmarker, handLandmarker, poseLandmarker] = await Promise.all([
+      FaceLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: faceModelUrl, delegate: 'GPU' },
+        runningMode: 'VIDEO',
+        outputFaceBlendshapes: true,
+        numFaces: 1
+      }),
+      HandLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: handModelUrl, delegate: 'GPU' },
+        runningMode: 'VIDEO',
+        numHands: 2,
+        minHandDetectionConfidence: 0.3,
+        minHandPresenceConfidence: 0.3,
+        minTrackingConfidence: 0.3
+      }),
+      PoseLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: poseModelUrl, delegate: 'GPU' },
+        runningMode: 'VIDEO',
+        numPoses: 1,
+        minPoseDetectionConfidence: 0.4,
+        minPosePresenceConfidence: 0.4
+      })
+    ]);
 
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }
+      video: { width: { ideal: 1280 }, height: { ideal: 720 } }
     });
     video.srcObject = stream;
-    setStatus('Pristine face, hand & body tracking active!');
+    setStatus('Face, 2-Hand & Full-Body Tracking Active!');
   } catch (err) {
-    setStatus('Camera/Tracking error: ' + err.message);
+    setStatus('Tracking setup error: ' + err.message);
+    console.error(err);
   }
 }
 
