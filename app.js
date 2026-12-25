@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { animateVRM, triggerMeow } from './faceRig.js?v=19';
+import { animateVRM, triggerMeow } from './faceRig.js?v=20';
 
 const statusEl = document.getElementById('status');
 const setStatus = (msg) => { statusEl.textContent = msg; console.log(msg); };
@@ -21,7 +21,7 @@ camera.position.set(0, 1.25, 1.55);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 document.body.appendChild(renderer.domElement);
 
 const keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
@@ -76,13 +76,8 @@ function animate() {
       }
     }
     animateVRM(currentVrm, results, video, delta);
-
-    // Sub-step VRM SpringBone physics for ultra-smooth, non-exploding hair & chest jiggle
-    const subSteps = 2;
-    const subDelta = delta / subSteps;
-    for (let i = 0; i < subSteps; i++) {
-      currentVrm.update(subDelta);
-    }
+    // One update: spring bones need the full skeleton (do not removeUnnecessaryJoints)
+    currentVrm.update(delta);
   }
 
   renderer.render(scene, camera);
@@ -98,19 +93,19 @@ loader.load(
   (gltf) => {
     const vrm = gltf.userData.vrm;
     VRMUtils.removeUnnecessaryVertices(gltf.scene);
-    VRMUtils.removeUnnecessaryJoints(gltf.scene);
+    // NOTE: do NOT call removeUnnecessaryJoints — it breaks spring-bone chains
     VRMUtils.rotateVRM0(vrm);
 
-    // Tune VRM SpringBones for fluid, bouncy hair, outfit & chest jiggle physics
     if (vrm.springBoneManager) {
       for (const joint of vrm.springBoneManager.joints) {
-        joint.settings.stiffness = Math.max(0.15, joint.settings.stiffness * 0.45);
-        joint.settings.dragForce = THREE.MathUtils.clamp(joint.settings.dragForce * 0.65, 0.08, 0.55);
-        joint.settings.gravityPower = Math.max(joint.settings.gravityPower, 0.35);
+        const s = joint.settings;
+        s.stiffness = THREE.MathUtils.clamp(s.stiffness * 0.35, 0.05, 0.55);
+        s.dragForce = THREE.MathUtils.clamp(s.dragForce * 0.55, 0.12, 0.45);
+        s.gravityPower = Math.max(s.gravityPower, 0.9);
+        if (s.hitRadius != null) s.hitRadius = Math.max(s.hitRadius, 0.02);
       }
     }
 
-    // Natural relaxed rest pose
     const leftArm = vrm.humanoid.getNormalizedBoneNode('leftUpperArm');
     const rightArm = vrm.humanoid.getNormalizedBoneNode('rightUpperArm');
     if (leftArm) leftArm.rotation.z = -1.28;
@@ -119,7 +114,6 @@ loader.load(
     scene.add(vrm.scene);
     currentVrm = vrm;
 
-    // Frame upper body + hands clearly so finger & expression details are sharp
     const box = new THREE.Box3().setFromObject(vrm.scene);
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
@@ -150,22 +144,22 @@ async function initTracking() {
         baseOptions: { modelAssetPath: handModelUrl, delegate: 'GPU' },
         runningMode: 'VIDEO',
         numHands: 2,
-        minHandDetectionConfidence: 0.45,
-        minHandPresenceConfidence: 0.45,
-        minTrackingConfidence: 0.5
+        minHandDetectionConfidence: 0.4,
+        minHandPresenceConfidence: 0.4,
+        minTrackingConfidence: 0.45
       }),
       PoseLandmarker.createFromOptions(vision, {
         baseOptions: { modelAssetPath: poseModelUrl, delegate: 'GPU' },
         runningMode: 'VIDEO',
         numPoses: 1,
-        minPoseDetectionConfidence: 0.55,
-        minPosePresenceConfidence: 0.55,
-        minTrackingConfidence: 0.55
+        minPoseDetectionConfidence: 0.5,
+        minPosePresenceConfidence: 0.5,
+        minTrackingConfidence: 0.5
       })
     ]);
 
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }
+      video: { width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ideal: 30 } }
     });
     video.srcObject = stream;
     setStatus('Tracking Active! (M = Meow | H = Hide UI)');
