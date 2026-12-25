@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { animateVRM, triggerMeow } from './faceRig.js?v=14';
+import { animateVRM, triggerMeow } from './faceRig.js?v=15';
 
 const statusEl = document.getElementById('status');
 const setStatus = (msg) => { statusEl.textContent = msg; console.log(msg); };
@@ -91,6 +91,14 @@ loader.load(
     VRMUtils.removeUnnecessaryJoints(gltf.scene);
     VRMUtils.rotateVRM0(vrm);
 
+    // Tune VRM SpringBones for livelier hair, outfit & chest jiggle physics
+    if (vrm.springBoneManager) {
+      for (const joint of vrm.springBoneManager.joints) {
+        joint.settings.stiffness *= 0.65;
+        joint.settings.dragForce *= 0.75;
+      }
+    }
+
     const leftArm = vrm.humanoid.getNormalizedBoneNode('leftUpperArm');
     const rightArm = vrm.humanoid.getNormalizedBoneNode('rightUpperArm');
     if (leftArm) leftArm.rotation.z = 1.25;
@@ -129,9 +137,9 @@ async function initTracking() {
         baseOptions: { modelAssetPath: handModelUrl, delegate: 'GPU' },
         runningMode: 'VIDEO',
         numHands: 2,
-        minHandDetectionConfidence: 0.35,
-        minHandPresenceConfidence: 0.35,
-        minTrackingConfidence: 0.35
+        minHandDetectionConfidence: 0.4,
+        minHandPresenceConfidence: 0.4,
+        minTrackingConfidence: 0.4
       }),
       PoseLandmarker.createFromOptions(vision, {
         baseOptions: { modelAssetPath: poseModelUrl, delegate: 'GPU' },
