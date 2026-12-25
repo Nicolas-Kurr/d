@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { solveMirroredArms, rigHand } from './bodyRig.js?v=15';
+import { solveMirroredArms, rigHand } from './bodyRig.js?v=16';
 
 const kalidoUrl = ['https:', '', 'cdn.jsdelivr.net', 'npm', 'kalidokit@1.1.5', 'dist', 'kalidokit.es.js'].join('/');
 const Kalidokit = await import(kalidoUrl);
@@ -93,7 +93,6 @@ export function animateVRM(vrm, results, video, delta = 0.016) {
 
     const targetHappy = THREE.MathUtils.clamp((smile - 0.18) * 1.5, 0, 1);
     const targetAngry = THREE.MathUtils.clamp((browDown - 0.22) * 2.0, 0, 1);
-    // Require genuine frown + brow raise (ignores resting browInnerUp ~0.3)
     const targetSad = THREE.MathUtils.clamp(((frown * 1.6 + Math.max(0, browInnerUp - 0.38)) - 0.25) * 1.8, 0, 1);
     const targetSurprised = THREE.MathUtils.clamp(((eyeWide * 1.3 + browOuterUp * 1.0) - 0.28) * 1.8, 0, 1);
 
