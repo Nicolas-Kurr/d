@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { animateVRM, triggerMeow } from './faceRig.js?v=17';
+import { animateVRM, triggerMeow } from './faceRig.js?v=19';
 
 const statusEl = document.getElementById('status');
 const setStatus = (msg) => { statusEl.textContent = msg; console.log(msg); };
@@ -16,20 +16,24 @@ const poseModelUrl = modelsBase + '/pose_landmarker/pose_landmarker_lite/float16
 const { FaceLandmarker, HandLandmarker, PoseLandmarker, FilesetResolver } = await import(cdnBase + '/vision_bundle.mjs');
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.05, 50);
-camera.position.set(0, 1.15, 2.2);
+const camera = new THREE.PerspectiveCamera(32, window.innerWidth / window.innerHeight, 0.05, 50);
+camera.position.set(0, 1.25, 1.55);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(window.devicePixelRatio);
 document.body.appendChild(renderer.domElement);
 
-const light = new THREE.DirectionalLight(0xffffff, 2.5);
-light.position.set(1, 2, 2);
-scene.add(light);
-scene.add(new THREE.AmbientLight(0xffffff, 1.2));
+const keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
+keyLight.position.set(1.2, 2.2, 2.5);
+scene.add(keyLight);
 
-// Load meow.mp3 from repository root
+const rimLight = new THREE.DirectionalLight(0xffb6e6, 0.9);
+rimLight.position.set(-1.5, 1.8, -1.5);
+scene.add(rimLight);
+
+scene.add(new THREE.AmbientLight(0xffffff, 1.15));
+
 const meowAudio = new Audio('./meow.mp3');
 meowAudio.preload = 'auto';
 
@@ -72,7 +76,13 @@ function animate() {
       }
     }
     animateVRM(currentVrm, results, video, delta);
-    currentVrm.update(delta);
+
+    // Sub-step VRM SpringBone physics for ultra-smooth, non-exploding hair & chest jiggle
+    const subSteps = 2;
+    const subDelta = delta / subSteps;
+    for (let i = 0; i < subSteps; i++) {
+      currentVrm.update(subDelta);
+    }
   }
 
   renderer.render(scene, camera);
@@ -91,27 +101,30 @@ loader.load(
     VRMUtils.removeUnnecessaryJoints(gltf.scene);
     VRMUtils.rotateVRM0(vrm);
 
-    // Tune VRM SpringBones for livelier hair, outfit & chest jiggle physics
+    // Tune VRM SpringBones for fluid, bouncy hair, outfit & chest jiggle physics
     if (vrm.springBoneManager) {
       for (const joint of vrm.springBoneManager.joints) {
-        joint.settings.stiffness *= 0.65;
-        joint.settings.dragForce *= 0.75;
+        joint.settings.stiffness = Math.max(0.15, joint.settings.stiffness * 0.45);
+        joint.settings.dragForce = THREE.MathUtils.clamp(joint.settings.dragForce * 0.65, 0.08, 0.55);
+        joint.settings.gravityPower = Math.max(joint.settings.gravityPower, 0.35);
       }
     }
 
+    // Natural relaxed rest pose
     const leftArm = vrm.humanoid.getNormalizedBoneNode('leftUpperArm');
     const rightArm = vrm.humanoid.getNormalizedBoneNode('rightUpperArm');
-    if (leftArm) leftArm.rotation.z = 1.28;
-    if (rightArm) rightArm.rotation.z = -1.28;
+    if (leftArm) leftArm.rotation.z = -1.28;
+    if (rightArm) rightArm.rotation.z = 1.28;
 
     scene.add(vrm.scene);
     currentVrm = vrm;
 
+    // Frame upper body + hands clearly so finger & expression details are sharp
     const box = new THREE.Box3().setFromObject(vrm.scene);
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
-    camera.position.set(center.x, center.y + size.y * 0.14, size.y * 1.4);
-    camera.lookAt(center.x, center.y + size.y * 0.12, center.z);
+    camera.position.set(center.x, center.y + size.y * 0.24, size.y * 0.92);
+    camera.lookAt(center.x, center.y + size.y * 0.22, center.z);
     setStatus('Avatar loaded! Starting AI tracking...');
   },
   (progress) => {
@@ -137,21 +150,22 @@ async function initTracking() {
         baseOptions: { modelAssetPath: handModelUrl, delegate: 'GPU' },
         runningMode: 'VIDEO',
         numHands: 2,
-        minHandDetectionConfidence: 0.4,
-        minHandPresenceConfidence: 0.4,
-        minTrackingConfidence: 0.4
+        minHandDetectionConfidence: 0.45,
+        minHandPresenceConfidence: 0.45,
+        minTrackingConfidence: 0.5
       }),
       PoseLandmarker.createFromOptions(vision, {
         baseOptions: { modelAssetPath: poseModelUrl, delegate: 'GPU' },
         runningMode: 'VIDEO',
         numPoses: 1,
-        minPoseDetectionConfidence: 0.5,
-        minPosePresenceConfidence: 0.5
+        minPoseDetectionConfidence: 0.55,
+        minPosePresenceConfidence: 0.55,
+        minTrackingConfidence: 0.55
       })
     ]);
 
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 1280 }, height: { ideal: 720 } }
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }
     });
     video.srcObject = stream;
     setStatus('Tracking Active! (M = Meow | H = Hide UI)');
