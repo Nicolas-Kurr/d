@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { solveMirroredArms, rigHand } from './bodyRig.js?v=17';
+import { solveMirroredArms, rigHand, relaxHand } from './bodyRig.js?v=19';
 
 const kalidoUrl = ['https:', '', 'cdn.jsdelivr.net', 'npm', 'kalidokit@1.1.5', 'dist', 'kalidokit.es.js'].join('/');
 const Kalidokit = await import(kalidoUrl);
@@ -39,13 +39,13 @@ export function animateVRM(vrm, results, video, delta = 0.016) {
   const faceBlendshapes = results.face?.faceBlendshapes?.[0]?.categories;
   const poseLandmarks = results.pose?.landmarks?.[0];
   const handLandmarksList = results.hands?.landmarks || [];
+  const handWorldList = results.hands?.worldLandmarks || [];
   const handednessList = results.hands?.handednesses || [];
 
   const exp = vrm.expressionManager;
   let currentMood = '';
   const isMeowing = meowTimer > 0;
 
-  // Meow animation override when 'M' is pressed
   if (isMeowing) {
     meowTimer = Math.max(0, meowTimer - delta);
     const progress = 1 - meowTimer / 0.65;
@@ -59,10 +59,10 @@ export function animateVRM(vrm, results, video, delta = 0.016) {
     setExp(exp, ['blinkRight', 'blink_r'], meowMouth * 0.6);
 
     const neck = vrm.humanoid.getNormalizedBoneNode('neck');
-    slerpEuler(neck, -0.12 * meowMouth, 0, 0.22 * meowMouth, 18, delta);
+    slerpEuler(neck, -0.14 * meowMouth, 0, 0.24 * meowMouth, 18, delta);
   }
 
-  // 1. Blinks, Single-Eye Winks, Mouth Shapes & Balanced Facial Emotions
+  // 1. Blinks, Single-Eye Winks, Mouth Shapes & Facial Emotions
   if (faceBlendshapes && exp && !isMeowing) {
     const shapes = Object.fromEntries(faceBlendshapes.map((c) => [c.categoryName, c.score]));
     const smoothExp = 1 - Math.exp(-26 * delta);
@@ -83,7 +83,6 @@ export function animateVRM(vrm, results, video, delta = 0.016) {
     setExp(exp, ['ee', 'e'], wide);
     setExp(exp, ['oh', 'o'], jawOpen * pucker * 1.3);
 
-    // Calibrated emotion thresholds so a neutral face stays neutral instead of defaulting to "Sad"
     const browDown = ((shapes.browDownLeft || 0) + (shapes.browDownRight || 0)) * 0.5;
     const browInnerUp = shapes.browInnerUp || 0;
     const browOuterUp = ((shapes.browOuterUpLeft || 0) + (shapes.browOuterUpRight || 0)) * 0.5;
@@ -119,12 +118,8 @@ export function animateVRM(vrm, results, video, delta = 0.016) {
   if (faceLandmarks && !isMeowing) {
     const riggedFace = Kalidokit.Face.solve(faceLandmarks, { runtime: 'mediapipe', video, smoothBlink: false });
     if (riggedFace) {
-      const isVRM1 = vrm.meta?.metaVersion === '1';
       const neck = vrm.humanoid.getNormalizedBoneNode('neck');
-      const hx = (isVRM1 ? -riggedFace.head.x : riggedFace.head.x) * 0.75;
-      const hy = riggedFace.head.y * 0.75;
-      const hz = (isVRM1 ? -riggedFace.head.z : riggedFace.head.z) * 0.75;
-      slerpEuler(neck, hx, hy, hz, 16, delta);
+      slerpEuler(neck, -riggedFace.head.x * 0.75, riggedFace.head.y * 0.75, -riggedFace.head.z * 0.75, 16, delta);
 
       if (vrm.lookAt) {
         vrm.lookAt.yaw = THREE.MathUtils.radToDeg(riggedFace.pupil.x) * 0.5;
@@ -133,23 +128,21 @@ export function animateVRM(vrm, results, video, delta = 0.016) {
     }
   }
 
-  // 3. Mirrored 3D Upper Body, Arms & Jiggle Physics
- // 3. Mirrored 3D Upper Body, Arms & Jiggle Physics
-if (poseLandmarks || handLandmarksList.length > 0) {
-  solveMirroredArms(vrm, poseLandmarks, handLandmarksList, handednessList, delta, isMeowing);
-}
+  // 3. Smoothed Mirrored Arms, Body & Jiggle Physics
+  const smoothedHands = solveMirroredArms(vrm, poseLandmarks, handLandmarksList, handednessList, delta, isMeowing) || [];
 
-
-  // 4. Both Hands & Anatomical Inward-Only Finger Curls
+  // 4. Both Hands & 3D World-Landmark Finger Tracking
   let detectedHands = [];
-  for (let i = 0; i < handLandmarksList.length; i++) {
-    const rawLabel = handednessList[i]?.[0]?.categoryName;
-    if (rawLabel === 'Left' || rawLabel === 'Right') {
-      const mirroredTarget = rawLabel === 'Left' ? 'Right' : 'Left';
-      rigHand(vrm, handLandmarksList[i], mirroredTarget, delta);
-      detectedHands.push(mirroredTarget);
-    }
+  for (let i = 0; i < smoothedHands.length; i++) {
+    const { targetSide, lm } = smoothedHands[i];
+    const rawIdx = handednessList.findIndex((h) => (h?.[0]?.categoryName === 'Left' ? 'Right' : 'Left') === targetSide);
+    const worldLm = rawIdx >= 0 ? handWorldList[rawIdx] : null;
+    rigHand(vrm, lm, worldLm, targetSide, delta);
+    detectedHands.push(targetSide);
   }
+
+  if (!detectedHands.includes('Left')) relaxHand(vrm, 'Left', delta);
+  if (!detectedHands.includes('Right')) relaxHand(vrm, 'Right', delta);
 
   const statusEl = document.getElementById('status');
   if (statusEl && statusEl.style.display !== 'none') {
