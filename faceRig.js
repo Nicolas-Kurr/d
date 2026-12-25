@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { solveMirroredArms, rigHand } from './bodyRig.js?v=16';
+import { solveMirroredArms, rigHand } from './bodyRig.js?v=17';
 
 const kalidoUrl = ['https:', '', 'cdn.jsdelivr.net', 'npm', 'kalidokit@1.1.5', 'dist', 'kalidokit.es.js'].join('/');
 const Kalidokit = await import(kalidoUrl);
@@ -134,9 +134,11 @@ export function animateVRM(vrm, results, video, delta = 0.016) {
   }
 
   // 3. Mirrored 3D Upper Body, Arms & Jiggle Physics
-  if (poseLandmarks) {
-    solveMirroredArms(vrm, poseLandmarks, delta, isMeowing);
-  }
+ // 3. Mirrored 3D Upper Body, Arms & Jiggle Physics
+if (poseLandmarks || handLandmarksList.length > 0) {
+  solveMirroredArms(vrm, poseLandmarks, handLandmarksList, handednessList, delta, isMeowing);
+}
+
 
   // 4. Both Hands & Anatomical Inward-Only Finger Curls
   let detectedHands = [];
