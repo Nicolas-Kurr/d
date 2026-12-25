@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { solveMirroredArms, rigHand } from './bodyRig.js?v=14';
+import { solveMirroredArms, rigHand } from './bodyRig.js?v=15';
 
 const kalidoUrl = ['https:', '', 'cdn.jsdelivr.net', 'npm', 'kalidokit@1.1.5', 'dist', 'kalidokit.es.js'].join('/');
 const Kalidokit = await import(kalidoUrl);
@@ -43,9 +43,10 @@ export function animateVRM(vrm, results, video, delta = 0.016) {
 
   const exp = vrm.expressionManager;
   let currentMood = '';
+  const isMeowing = meowTimer > 0;
 
   // Meow animation override when 'M' is pressed
-  if (meowTimer > 0) {
+  if (isMeowing) {
     meowTimer = Math.max(0, meowTimer - delta);
     const progress = 1 - meowTimer / 0.65;
     const meowMouth = Math.sin(progress * Math.PI);
@@ -61,14 +62,14 @@ export function animateVRM(vrm, results, video, delta = 0.016) {
     slerpEuler(neck, -0.12 * meowMouth, 0, 0.22 * meowMouth, 18, delta);
   }
 
-  // 1. Blinks, Single-Eye Winks, Mouth Shapes & Full Facial Emotions
-  if (faceBlendshapes && exp && meowTimer <= 0) {
+  // 1. Blinks, Single-Eye Winks, Mouth Shapes & Balanced Facial Emotions
+  if (faceBlendshapes && exp && !isMeowing) {
     const shapes = Object.fromEntries(faceBlendshapes.map((c) => [c.categoryName, c.score]));
     const smoothExp = 1 - Math.exp(-26 * delta);
     const smoothMood = 1 - Math.exp(-14 * delta);
 
-    const rawBlinkL = THREE.MathUtils.clamp(((shapes.eyeBlinkRight || 0) - 0.1) * 1.5, 0, 1);
-    const rawBlinkR = THREE.MathUtils.clamp(((shapes.eyeBlinkLeft || 0) - 0.1) * 1.5, 0, 1);
+    const rawBlinkL = THREE.MathUtils.clamp(((shapes.eyeBlinkRight || 0) - 0.12) * 1.5, 0, 1);
+    const rawBlinkR = THREE.MathUtils.clamp(((shapes.eyeBlinkLeft || 0) - 0.12) * 1.5, 0, 1);
 
     setExp(exp, ['blinkLeft', 'blink_l'], THREE.MathUtils.lerp(getExp(exp, ['blinkLeft', 'blink_l']), rawBlinkL, smoothExp));
     setExp(exp, ['blinkRight', 'blink_r'], THREE.MathUtils.lerp(getExp(exp, ['blinkRight', 'blink_r']), rawBlinkR, smoothExp));
@@ -82,51 +83,48 @@ export function animateVRM(vrm, results, video, delta = 0.016) {
     setExp(exp, ['ee', 'e'], wide);
     setExp(exp, ['oh', 'o'], jawOpen * pucker * 1.3);
 
+    // Calibrated emotion thresholds so a neutral face stays neutral instead of defaulting to "Sad"
     const browDown = ((shapes.browDownLeft || 0) + (shapes.browDownRight || 0)) * 0.5;
     const browInnerUp = shapes.browInnerUp || 0;
     const browOuterUp = ((shapes.browOuterUpLeft || 0) + (shapes.browOuterUpRight || 0)) * 0.5;
     const eyeWide = ((shapes.eyeWideLeft || 0) + (shapes.eyeWideRight || 0)) * 0.5;
     const smile = ((shapes.mouthSmileLeft || 0) + (shapes.mouthSmileRight || 0)) * 0.5;
     const frown = ((shapes.mouthFrownLeft || 0) + (shapes.mouthFrownRight || 0)) * 0.5;
-    const cheekSquint = ((shapes.cheekSquintLeft || 0) + (shapes.cheekSquintRight || 0)) * 0.5;
 
-    const targetHappy = THREE.MathUtils.clamp((smile - 0.12) * 1.4, 0, 1);
-    const targetAngry = THREE.MathUtils.clamp((browDown - 0.15) * 1.8, 0, 1);
-    const targetSad = THREE.MathUtils.clamp(((frown * 1.3 + browInnerUp * 0.8) - 0.18) * 1.5, 0, 1);
-    const targetSurprised = THREE.MathUtils.clamp(((eyeWide * 1.2 + browOuterUp * 0.9) - 0.18) * 1.6, 0, 1);
-    const targetRelaxed = THREE.MathUtils.clamp((cheekSquint - 0.25) * 1.3 * (1 - targetAngry), 0, 0.8);
+    const targetHappy = THREE.MathUtils.clamp((smile - 0.18) * 1.5, 0, 1);
+    const targetAngry = THREE.MathUtils.clamp((browDown - 0.22) * 2.0, 0, 1);
+    // Require genuine frown + brow raise (ignores resting browInnerUp ~0.3)
+    const targetSad = THREE.MathUtils.clamp(((frown * 1.6 + Math.max(0, browInnerUp - 0.38)) - 0.25) * 1.8, 0, 1);
+    const targetSurprised = THREE.MathUtils.clamp(((eyeWide * 1.3 + browOuterUp * 1.0) - 0.28) * 1.8, 0, 1);
 
     const nextHappy = THREE.MathUtils.lerp(getExp(exp, ['happy', 'joy']), targetHappy, smoothMood);
     const nextAngry = THREE.MathUtils.lerp(getExp(exp, ['angry']), targetAngry, smoothMood);
     const nextSad = THREE.MathUtils.lerp(getExp(exp, ['sad', 'sorrow']), targetSad, smoothMood);
     const nextSurprised = THREE.MathUtils.lerp(getExp(exp, ['surprised']), targetSurprised, smoothMood);
-    const nextRelaxed = THREE.MathUtils.lerp(getExp(exp, ['relaxed', 'fun']), targetRelaxed, smoothMood);
 
     setExp(exp, ['happy', 'joy'], nextHappy);
     setExp(exp, ['angry'], nextAngry);
     setExp(exp, ['sad', 'sorrow'], nextSad);
     setExp(exp, ['surprised'], nextSurprised);
-    setExp(exp, ['relaxed', 'fun'], nextRelaxed);
 
     const moods = [
       ['Happy', nextHappy],
       ['Angry', nextAngry],
       ['Sad', nextSad],
-      ['Surprised', nextSurprised],
-      ['Relaxed', nextRelaxed]
+      ['Surprised', nextSurprised]
     ].sort((a, b) => b[1] - a[1]);
     if (moods[0][1] > 0.35) currentMood = moods[0][0];
   }
 
   // 2. Smooth Head Rotation & Eye Look
-  if (faceLandmarks && meowTimer <= 0) {
+  if (faceLandmarks && !isMeowing) {
     const riggedFace = Kalidokit.Face.solve(faceLandmarks, { runtime: 'mediapipe', video, smoothBlink: false });
     if (riggedFace) {
       const isVRM1 = vrm.meta?.metaVersion === '1';
       const neck = vrm.humanoid.getNormalizedBoneNode('neck');
-      const hx = (isVRM1 ? -riggedFace.head.x : riggedFace.head.x) * 0.7;
-      const hy = riggedFace.head.y * 0.7;
-      const hz = (isVRM1 ? -riggedFace.head.z : riggedFace.head.z) * 0.7;
+      const hx = (isVRM1 ? -riggedFace.head.x : riggedFace.head.x) * 0.75;
+      const hy = riggedFace.head.y * 0.75;
+      const hz = (isVRM1 ? -riggedFace.head.z : riggedFace.head.z) * 0.75;
       slerpEuler(neck, hx, hy, hz, 16, delta);
 
       if (vrm.lookAt) {
@@ -136,29 +134,29 @@ export function animateVRM(vrm, results, video, delta = 0.016) {
     }
   }
 
-  // 3. Mirrored Upper Body & Arm Tracking
+  // 3. Mirrored 3D Upper Body, Arms & Jiggle Physics
   if (poseLandmarks) {
-    solveMirroredArms(vrm, poseLandmarks, delta);
+    solveMirroredArms(vrm, poseLandmarks, delta, isMeowing);
   }
 
-  // 4. Both Hands & All 30 Finger Joints
+  // 4. Both Hands & Anatomical Inward-Only Finger Curls
   let detectedHands = [];
   for (let i = 0; i < handLandmarksList.length; i++) {
     const rawLabel = handednessList[i]?.[0]?.categoryName;
     if (rawLabel === 'Left' || rawLabel === 'Right') {
       const mirroredTarget = rawLabel === 'Left' ? 'Right' : 'Left';
-      rigHand(vrm, handLandmarksList[i], rawLabel, mirroredTarget, delta);
+      rigHand(vrm, handLandmarksList[i], mirroredTarget, delta);
       detectedHands.push(mirroredTarget);
     }
   }
 
   const statusEl = document.getElementById('status');
   if (statusEl && statusEl.style.display !== 'none') {
-    if (meowTimer > 0) {
+    if (isMeowing) {
       statusEl.textContent = 'Meow~! (^._.^)ﾉ';
     } else {
       const active = [
-        faceLandmarks ? (currentMood ? `Face (${currentMood})` : 'Face') : null,
+        faceLandmarks ? (currentMood ? `Face (${currentMood})` : 'Face (Neutral)') : null,
         poseLandmarks ? 'Body' : null,
         detectedHands.length ? `Hands (${detectedHands.join(', ')})` : null
       ].filter(Boolean);
