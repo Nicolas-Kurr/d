@@ -1,135 +1,227 @@
 import * as THREE from 'three';
 
+class OneEuroFilter {
+  constructor(minCutoff = 1.4, beta = 0.04, dCutoff = 1.0) {
+    this.minCutoff = minCutoff;
+    this.beta = beta;
+    this.dCutoff = dCutoff;
+    this.xPrev = null;
+    this.dxPrev = 0;
+  }
+  alpha(cutoff, dt) {
+    const tau = 1.0 / (2 * Math.PI * cutoff);
+    return 1.0 / (1.0 + tau / Math.max(dt, 1e-4));
+  }
+  filter(x, dt) {
+    if (this.xPrev === null) {
+      this.xPrev = x;
+      return x;
+    }
+    const dx = (x - this.xPrev) / Math.max(dt, 1e-4);
+    const edx = this.dxPrev + this.alpha(this.dCutoff, dt) * (dx - this.dxPrev);
+    this.dxPrev = edx;
+    const cutoff = this.minCutoff + this.beta * Math.abs(edx);
+    const filtered = this.xPrev + this.alpha(cutoff, dt) * (x - this.xPrev);
+    this.xPrev = filtered;
+    return filtered;
+  }
+}
+
+const landmarkFilters = new Map();
+function smoothLandmarks(keyPrefix, landmarks, dt, minCutoff = 1.6, beta = 0.05) {
+  if (!landmarks) return null;
+  return landmarks.map((pt, idx) => {
+    const k = `${keyPrefix}_${idx}`;
+    let f = landmarkFilters.get(k);
+    if (!f) {
+      f = {
+        x: new OneEuroFilter(minCutoff, beta),
+        y: new OneEuroFilter(minCutoff, beta),
+        z: new OneEuroFilter(minCutoff * 0.8, beta * 0.7)
+      };
+      landmarkFilters.set(k, f);
+    }
+    return {
+      x: f.x.filter(pt.x, dt),
+      y: f.y.filter(pt.y, dt),
+      z: f.z.filter(pt.z || 0, dt),
+      visibility: pt.visibility
+    };
+  });
+}
+
 const slerpEuler = (bone, x, y, z, speed, delta) => {
   if (!bone) return;
   const quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'XYZ'));
   bone.quaternion.slerp(quat, 1 - Math.exp(-speed * delta));
 };
 
-// Compute 3D curl angle (0 = straight finger, ~1.55 = closed fist)
-function jointCurlAngle(a, b, c) {
-  const v1 = new THREE.Vector3(a.x - b.x, a.y - b.y, (a.z - b.z) * 0.35).normalize();
-  const v2 = new THREE.Vector3(c.x - b.x, c.y - b.y, (c.z - b.z) * 0.35).normalize();
+function jointCurl(a, b, c) {
+  const v1 = new THREE.Vector3(a.x - b.x, a.y - b.y, a.z - b.z);
+  const v2 = new THREE.Vector3(c.x - b.x, c.y - b.y, c.z - b.z);
+  if (v1.lengthSq() < 1e-7 || v2.lengthSq() < 1e-7) return 0;
+  v1.normalize();
+  v2.normalize();
   const dot = THREE.MathUtils.clamp(v1.dot(v2), -1, 1);
-  return THREE.MathUtils.clamp(Math.PI - Math.acos(dot), 0, 1.6);
+  const raw = Math.PI - Math.acos(dot);
+  return THREE.MathUtils.clamp((raw - 0.14) * 1.18, 0, 1.55);
 }
+let prevMidY = null;
+let prevMidX = null;
+let bounceVelY = 0;
+let bouncePosY = 0;
+let swayVelX = 0;
+let swayPosX = 0;
 
-let prevShoulderY = null;
-let bounceVel = 0;
-let bounceOffset = 0;
+export function solveMirroredArms(vrm, rawPoseLm, rawHandList, handednessList, delta, isMeowing = false) {
+  const lm = smoothLandmarks('pose', rawPoseLm, delta, 1.5, 0.04);
 
-export function solveMirroredArms(vrm, lm, handList, handednessList, delta, isMeowing = false) {
+  let leftHand2D = null;
+  let rightHand2D = null;
+  const smoothedHands = [];
+
+  if (rawHandList && handednessList) {
+    for (let i = 0; i < rawHandList.length; i++) {
+      const label = handednessList[i]?.[0]?.categoryName;
+      if (label === 'Left' || label === 'Right') {
+        const targetSide = label === 'Left' ? 'Right' : 'Left';
+        const sLm = smoothLandmarks(`hand_${targetSide}`, rawHandList[i], delta, 2.2, 0.08);
+        smoothedHands.push({ targetSide, lm: sLm });
+        if (targetSide === 'Left') leftHand2D = sLm;
+        if (targetSide === 'Right') rightHand2D = sLm;
+      }
+    }
+  }
+
   const lSh = lm?.[11], rSh = lm?.[12];
   const lEl = lm?.[13], rEl = lm?.[14];
   const lWr = lm?.[15], rWr = lm?.[16];
 
-  // Check if HandLandmarker detected Left/Right hands (fallback wrist position when elbows are below camera!)
-  let handLeftWrist = null;  // For avatar's Left arm (screen left, camera right-hand)
-  let handRightWrist = null; // For avatar's Right arm (screen right, camera left-hand)
-  if (handList && handednessList) {
-    for (let i = 0; i < handList.length; i++) {
-      const label = handednessList[i]?.[0]?.categoryName;
-      if (label === 'Right') handLeftWrist = handList[i][0];
-      if (label === 'Left') handRightWrist = handList[i][0];
-    }
-  }
+  let shoulderTilt = 0;
+  let bodyTwist = 0;
 
-  // Subtle torso & chest jiggle impulse
-  if (lSh && rSh && (lSh.visibility || 0) > 0.45 && (rSh.visibility || 0) > 0.45) {
+  if (lSh && rSh && (lSh.visibility || 0) > 0.5 && (rSh.visibility || 0) > 0.5) {
     const midY = (lSh.y + rSh.y) * 0.5;
     const midX = (lSh.x + rSh.x) * 0.5;
-    if (prevShoulderY !== null) {
-      const dy = (prevShoulderY - midY) / Math.max(delta, 0.008);
-      bounceVel += THREE.MathUtils.clamp(dy * 0.15, -1.5, 1.5) * delta * 60;
+
+    if (prevMidY !== null) {
+      const velY = THREE.MathUtils.clamp((prevMidY - midY) / Math.max(delta, 0.008), -2.0, 2.0);
+      const velX = THREE.MathUtils.clamp((prevMidX - midX) / Math.max(delta, 0.008), -2.0, 2.0);
+      bounceVelY += velY * 0.28 * delta * 60;
+      swayVelX += velX * 0.22 * delta * 60;
     }
-    prevShoulderY = midY;
-    if (isMeowing) bounceVel += 0.4 * delta * 60;
+    prevMidY = midY;
+    prevMidX = midX;
 
-    bounceVel += -130 * bounceOffset * delta;
-    bounceVel *= Math.exp(-8 * delta);
-    bounceOffset = THREE.MathUtils.clamp(bounceOffset + bounceVel * delta, -0.08, 0.08);
-
-    const shoulderTilt = Math.atan2(lSh.y - rSh.y, lSh.x - rSh.x);
-    const bodyTwist = THREE.MathUtils.clamp((0.5 - midX) * 0.8, -0.45, 0.45);
-    slerpEuler(vrm.humanoid.getNormalizedBoneNode('spine'), bounceOffset, bodyTwist * 0.45, -shoulderTilt * 0.4, 12, delta);
-    slerpEuler(vrm.humanoid.getNormalizedBoneNode('chest'), bounceOffset * 1.3, bodyTwist * 0.45, -shoulderTilt * 0.4, 12, delta);
+    shoulderTilt = Math.atan2(lSh.y - rSh.y, lSh.x - rSh.x);
+    bodyTwist = THREE.MathUtils.clamp((0.5 - midX) * 0.9, -0.45, 0.45);
   }
 
-  // Normalized VRM bone sign: VRM 1.0 inverts X/Z compared to VRM 0.0
-  const isVRM1 = vrm.meta?.metaVersion === '1';
-  const s = isVRM1 ? -1 : 1;
+  if (isMeowing) bounceVelY += 0.55 * delta * 60;
 
-  // --- AVATAR LEFT ARM (Screen Left, driven by camera-left side: rSh -> rEl -> rWr / handLeftWrist) ---
+  bounceVelY += -115 * bouncePosY * delta;
+  bounceVelY *= Math.exp(-6.2 * delta);
+  bouncePosY = THREE.MathUtils.clamp(bouncePosY + bounceVelY * delta, -0.11, 0.11);
+
+  swayVelX += -105 * swayPosX * delta;
+  swayVelX *= Math.exp(-6.5 * delta);
+  swayPosX = THREE.MathUtils.clamp(swayPosX + swayVelX * delta, -0.09, 0.09);
+
+  const spine = vrm.humanoid.getNormalizedBoneNode('spine');
+  const chest = vrm.humanoid.getNormalizedBoneNode('chest');
+  const upperChest = vrm.humanoid.getNormalizedBoneNode('upperChest');
+
+  slerpEuler(spine, bouncePosY * 0.9, bodyTwist * 0.4, -shoulderTilt * 0.35 + swayPosX * 0.5, 16, delta);
+  slerpEuler(chest, bouncePosY * 1.35, bodyTwist * 0.45, -shoulderTilt * 0.35 + swayPosX * 0.8, 18, delta);
+  if (upperChest) {
+    slerpEuler(upperChest, bouncePosY * 1.6, bodyTwist * 0.2, swayPosX * 1.1, 20, delta);
+  }
+
   const lUpper = vrm.humanoid.getNormalizedBoneNode('leftUpperArm');
   const lLower = vrm.humanoid.getNormalizedBoneNode('leftLowerArm');
-  const activeLeftWrist = handLeftWrist || ((rWr && (rWr.visibility || 0) > 0.35 && rWr.y < 0.98) ? rWr : null);
-  const activeLeftElbow = (rEl && (rEl.visibility || 0) > 0.35 && rEl.y < 1.05) ? rEl : null;
+  const lWristPos = leftHand2D ? leftHand2D[0] : (rWr && (rWr.visibility || 0) > 0.45 && rWr.y < 0.96 ? rWr : null);
+  const lElbowPos = rEl && (rEl.visibility || 0) > 0.5 && rEl.y < 0.98 ? rEl : null;
 
-  if (lUpper && rSh && (activeLeftElbow || activeLeftWrist)) {
-    const target = activeLeftElbow || activeLeftWrist;
-    const dx = Math.max(0.06, rSh.x - target.x); // outward to screen left
-    const dy = target.y - rSh.y;                 // positive = below shoulder, negative = above shoulder
-    const rawZ = Math.atan2(dy, dx);             // ~1.35 rad down at side, 0 horizontal, -1.2 raised up
-    const clampedZ = THREE.MathUtils.clamp(rawZ, -1.2, 1.35);
+  if (lUpper && rSh && (lElbowPos || lWristPos)) {
+    const refPt = lElbowPos || lWristPos;
+    const dx = Math.max(0.06, rSh.x - refPt.x);
+    const dy = rSh.y - refPt.y;
+    const wristLiftBonus = lWristPos ? THREE.MathUtils.clamp((rSh.y + 0.15 - lWristPos.y) * 0.65, 0, 0.85) : 0;
+    const zRot = THREE.MathUtils.clamp(Math.atan2(dy, dx) + wristLiftBonus, -1.32, 1.15);
+    const forwardReach = lWristPos
+      ? THREE.MathUtils.clamp((0.88 - lWristPos.y) * 0.95 + Math.max(0, 0.28 - dx) * 1.2, 0.05, 1.05)
+      : 0.12;
+    slerpEuler(lUpper, 0.08 * forwardReach, -forwardReach, zRot, 14, delta);
 
-    // Bring arm slightly forward when hand is raised in front of camera
-    const forwardY = activeLeftWrist ? THREE.MathUtils.clamp((0.85 - activeLeftWrist.y) * 0.9, 0, 0.85) : 0.1;
-    slerpEuler(lUpper, 0, -forwardY, clampedZ * s, 14, delta);
-
-    if (lLower && activeLeftWrist) {
-      // Elbow bend proportional to how high the wrist is relative to shoulder/elbow
-      const wristLift = THREE.MathUtils.clamp((rSh.y + 0.25 - activeLeftWrist.y) * 2.4, 0.15, 2.0);
-      slerpEuler(lLower, 0, -wristLift, 0.1 * s, 15, delta);
-    } else if (lLower) {
-      slerpEuler(lLower, 0, -0.2, 0.05 * s, 10, delta);
+    if (lLower) {
+      if (lWristPos && lElbowPos) {
+        const bend = jointCurl(rSh, lElbowPos, lWristPos);
+        const minBend = THREE.MathUtils.clamp((rSh.y + 0.22 - lWristPos.y) * 1.8, 0.18, 1.85);
+        slerpEuler(lLower, 0, -Math.max(bend, minBend), -0.06, 16, delta);
+      } else if (lWristPos) {
+        const bend = THREE.MathUtils.clamp((rSh.y + 0.28 - lWristPos.y) * 2.1, 0.35, 1.95);
+        slerpEuler(lLower, 0, -bend, -0.06, 16, delta);
+      } else {
+        slerpEuler(lLower, 0, -0.22, -0.05, 12, delta);
+      }
     }
   } else if (lUpper) {
-    slerpEuler(lUpper, 0, -0.08, 1.3 * s, 9, delta);
-    if (lLower) slerpEuler(lLower, 0, -0.15, 0.05 * s, 9, delta);
+    slerpEuler(lUpper, 0.04, -0.08, -1.3, 10, delta);
+    if (lLower) slerpEuler(lLower, 0, -0.16, -0.04, 10, delta);
   }
 
-  // --- AVATAR RIGHT ARM (Screen Right, driven by camera-right side: lSh -> lEl -> lWr / handRightWrist) ---
   const rUpper = vrm.humanoid.getNormalizedBoneNode('rightUpperArm');
   const rLower = vrm.humanoid.getNormalizedBoneNode('rightLowerArm');
-  const activeRightWrist = handRightWrist || ((lWr && (lWr.visibility || 0) > 0.35 && lWr.y < 0.98) ? lWr : null);
-  const activeRightElbow = (lEl && (lEl.visibility || 0) > 0.35 && lEl.y < 1.05) ? lEl : null;
+  const rWristPos = rightHand2D ? rightHand2D[0] : (lWr && (lWr.visibility || 0) > 0.45 && lWr.y < 0.96 ? lWr : null);
+  const rElbowPos = lEl && (lEl.visibility || 0) > 0.5 && lEl.y < 0.98 ? lEl : null;
 
-  if (rUpper && lSh && (activeRightElbow || activeRightWrist)) {
-    const target = activeRightElbow || activeRightWrist;
-    const dx = Math.max(0.06, target.x - lSh.x); // outward to screen right
-    const dy = target.y - lSh.y;
-    const rawZ = Math.atan2(dy, dx);
-    const clampedZ = THREE.MathUtils.clamp(rawZ, -1.2, 1.35);
+  if (rUpper && lSh && (rElbowPos || rWristPos)) {
+    const refPt = rElbowPos || rWristPos;
+    const dx = Math.max(0.06, refPt.x - lSh.x);
+    const dy = lSh.y - refPt.y;
+    const wristLiftBonus = rWristPos ? THREE.MathUtils.clamp((lSh.y + 0.15 - rWristPos.y) * 0.65, 0, 0.85) : 0;
+    const zRot = THREE.MathUtils.clamp(-(Math.atan2(dy, dx) + wristLiftBonus), -1.15, 1.32);
+    const forwardReach = rWristPos
+      ? THREE.MathUtils.clamp((0.88 - rWristPos.y) * 0.95 + Math.max(0, 0.28 - dx) * 1.2, 0.05, 1.05)
+      : 0.12;
+    slerpEuler(rUpper, 0.08 * forwardReach, forwardReach, zRot, 14, delta);
 
-    const forwardY = activeRightWrist ? THREE.MathUtils.clamp((0.85 - activeRightWrist.y) * 0.9, 0, 0.85) : 0.1;
-    slerpEuler(rUpper, 0, forwardY, -clampedZ * s, 14, delta);
-
-    if (rLower && activeRightWrist) {
-      const wristLift = THREE.MathUtils.clamp((lSh.y + 0.25 - activeRightWrist.y) * 2.4, 0.15, 2.0);
-      slerpEuler(rLower, 0, wristLift, -0.1 * s, 15, delta);
-    } else if (rLower) {
-      slerpEuler(rLower, 0, 0.2, -0.05 * s, 10, delta);
+    if (rLower) {
+      if (rWristPos && rElbowPos) {
+        const bend = jointCurl(lSh, rElbowPos, rWristPos);
+        const minBend = THREE.MathUtils.clamp((lSh.y + 0.22 - rWristPos.y) * 1.8, 0.18, 1.85);
+        slerpEuler(rLower, 0, Math.max(bend, minBend), 0.06, 16, delta);
+      } else if (rWristPos) {
+        const bend = THREE.MathUtils.clamp((lSh.y + 0.28 - rWristPos.y) * 2.1, 0.35, 1.95);
+        slerpEuler(rLower, 0, bend, 0.06, 16, delta);
+      } else {
+        slerpEuler(rLower, 0, 0.22, 0.05, 12, delta);
+      }
     }
   } else if (rUpper) {
-    slerpEuler(rUpper, 0, 0.08, -1.3 * s, 9, delta);
-    if (rLower) slerpEuler(rLower, 0, 0.15, -0.05 * s, 9, delta);
+    slerpEuler(rUpper, 0.04, 0.08, 1.3, 10, delta);
+    if (rLower) slerpEuler(rLower, 0, 0.16, 0.04, 10, delta);
   }
-}
 
-// Anatomical finger curl & wrist solver (automatically adapts to VRM 1.0 vs VRM 0.0 axes)
-export function rigHand(vrm, lm, targetSide, delta) {
+  return smoothedHands;
+}
+export function rigHand(vrm, lm, worldLm, targetSide, delta) {
   const isLeft = targetSide === 'Left';
   const prefix = isLeft ? 'left' : 'right';
-  const isVRM1 = vrm.meta?.metaVersion === '1';
-
-  // VRM 0.0 curls inward with +Z (Left) / -Z (Right); VRM 1.0 inverts Z
-  const curlSign = (isLeft ? 1 : -1) * (isVRM1 ? -1 : 1);
+  const curlSign = isLeft ? -1 : 1;
+  const pts = worldLm || lm;
 
   const wristBone = vrm.humanoid.getNormalizedBoneNode(`${prefix}Hand`);
   if (wristBone) {
-    const handTiltZ = THREE.MathUtils.clamp((lm[0].y - lm[9].y - 0.1) * 1.1, -0.45, 0.45) * curlSign;
-    const handYawY = THREE.MathUtils.clamp((lm[5].x - lm[17].x) * 1.2, -0.5, 0.5);
-    slerpEuler(wristBone, 0, handYawY, handTiltZ, 18, delta);
+    const palmVecY = pts[9].y - pts[0].y;
+    const palmVecX = pts[9].x - pts[0].x;
+    const acrossX = pts[5].x - pts[17].x;
+    const acrossZ = (pts[5].z || 0) - (pts[17].z || 0);
+
+    const wristBendZ = THREE.MathUtils.clamp((-palmVecY - 0.05) * 1.1, -0.55, 0.55) * curlSign;
+    const wristTwistX = THREE.MathUtils.clamp(Math.atan2(acrossZ, Math.max(0.02, Math.abs(acrossX))) * 0.7, -0.7, 0.7) * (isLeft ? 1 : -1);
+    const wristSideY = THREE.MathUtils.clamp(palmVecX * 1.2, -0.45, 0.45);
+    slerpEuler(wristBone, wristTwistX, wristSideY, wristBendZ, 18, delta);
   }
 
   const fingerChains = [
@@ -140,20 +232,50 @@ export function rigHand(vrm, lm, targetSide, delta) {
   ];
 
   for (const [name, mcp, pip, dip, tip] of fingerChains) {
-    const proxCurl = jointCurlAngle(lm[0], lm[mcp], lm[pip]);
-    const interCurl = jointCurlAngle(lm[mcp], lm[pip], lm[dip]);
-    const distCurl = jointCurlAngle(lm[pip], lm[dip], lm[tip]);
+    const proxCurl = jointCurl(pts[0], pts[mcp], pts[pip]);
+    const interCurl = jointCurl(pts[mcp], pts[pip], pts[dip]);
+    const distCurl = jointCurl(pts[pip], pts[dip], pts[tip]);
 
-    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Proximal`), 0, 0, proxCurl * curlSign, 26, delta);
-    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Intermediate`), 0, 0, interCurl * curlSign, 26, delta);
-    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Distal`), 0, 0, distCurl * curlSign, 26, delta);
+    let spreadY = 0;
+    if (name === 'Index') spreadY = THREE.MathUtils.clamp((pts[5].x - pts[9].x) * 1.4, -0.25, 0.25);
+    if (name === 'Little') spreadY = THREE.MathUtils.clamp((pts[17].x - pts[13].x) * 1.4, -0.25, 0.25);
+
+    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Proximal`), 0, spreadY, proxCurl * curlSign, 24, delta);
+    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Intermediate`), 0, 0, interCurl * curlSign, 24, delta);
+    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Distal`), 0, 0, distCurl * curlSign, 24, delta);
   }
 
-  const thumbProx = jointCurlAngle(lm[0], lm[1], lm[2]) * 0.65;
-  const thumbInter = jointCurlAngle(lm[1], lm[2], lm[3]);
-  const thumbDist = jointCurlAngle(lm[2], lm[3], lm[4]);
+  const thumbProx = jointCurl(pts[0], pts[1], pts[2]) * 0.75;
+  const thumbInter = jointCurl(pts[1], pts[2], pts[3]);
+  const thumbDist = jointCurl(pts[2], pts[3], pts[4]);
 
-  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}ThumbProximal`), 0.25 * thumbProx, -0.35 * thumbProx * curlSign, 0.5 * thumbProx * curlSign, 26, delta);
-  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}ThumbIntermediate`), 0, 0, thumbInter * 0.85 * curlSign, 26, delta);
-  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}ThumbDistal`), 0, 0, thumbDist * 0.85 * curlSign, 26, delta);
+  slerpEuler(
+    vrm.humanoid.getNormalizedBoneNode(`${prefix}ThumbProximal`),
+    0.35 * thumbProx,
+    0.45 * thumbProx * curlSign,
+    0.55 * thumbProx * curlSign,
+    24,
+    delta
+  );
+  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}ThumbIntermediate`), 0, 0, thumbInter * 0.9 * curlSign, 24, delta);
+  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}ThumbDistal`), 0, 0, thumbDist * 0.9 * curlSign, 24, delta);
 }
+
+export function relaxHand(vrm, targetSide, delta) {
+  const isLeft = targetSide === 'Left';
+  const prefix = isLeft ? 'left' : 'right';
+  const curlSign = isLeft ? -1 : 1;
+
+  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}Hand`), 0, 0, 0, 8, delta);
+  const fingers = ['Index', 'Middle', 'Ring', 'Little'];
+  fingers.forEach((name, idx) => {
+    const restCurl = 0.14 + idx * 0.04;
+    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Proximal`), 0, 0, restCurl * curlSign, 8, delta);
+    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Intermediate`), 0, 0, restCurl * 1.1 * curlSign, 8, delta);
+    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Distal`), 0, 0, restCurl * 0.8 * curlSign, 8, delta);
+  });
+  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}ThumbProximal`), 0.1, 0.15 * curlSign, 0.2 * curlSign, 8, delta);
+  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}ThumbIntermediate`), 0, 0, 0.15 * curlSign, 8, delta);
+  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}ThumbDistal`), 0, 0, 0.1 * curlSign, 8, delta);
+}
+
