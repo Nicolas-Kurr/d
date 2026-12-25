@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { solveMirroredArms, rigHand, relaxHand } from './bodyRig.js?v=19';
+import { solveMirroredArms, rigHand, relaxHand } from './bodyRig.js?v=20';
 
 const kalidoUrl = ['https:', '', 'cdn.jsdelivr.net', 'npm', 'kalidokit@1.1.5', 'dist', 'kalidokit.es.js'].join('/');
 const Kalidokit = await import(kalidoUrl);
@@ -39,7 +39,6 @@ export function animateVRM(vrm, results, video, delta = 0.016) {
   const faceBlendshapes = results.face?.faceBlendshapes?.[0]?.categories;
   const poseLandmarks = results.pose?.landmarks?.[0];
   const handLandmarksList = results.hands?.landmarks || [];
-  const handWorldList = results.hands?.worldLandmarks || [];
   const handednessList = results.hands?.handednesses || [];
 
   const exp = vrm.expressionManager;
@@ -62,7 +61,6 @@ export function animateVRM(vrm, results, video, delta = 0.016) {
     slerpEuler(neck, -0.14 * meowMouth, 0, 0.24 * meowMouth, 18, delta);
   }
 
-  // 1. Blinks, Single-Eye Winks, Mouth Shapes & Facial Emotions
   if (faceBlendshapes && exp && !isMeowing) {
     const shapes = Object.fromEntries(faceBlendshapes.map((c) => [c.categoryName, c.score]));
     const smoothExp = 1 - Math.exp(-26 * delta);
@@ -114,7 +112,6 @@ export function animateVRM(vrm, results, video, delta = 0.016) {
     if (moods[0][1] > 0.35) currentMood = moods[0][0];
   }
 
-  // 2. Smooth Head Rotation & Eye Look
   if (faceLandmarks && !isMeowing) {
     const riggedFace = Kalidokit.Face.solve(faceLandmarks, { runtime: 'mediapipe', video, smoothBlink: false });
     if (riggedFace) {
@@ -128,16 +125,12 @@ export function animateVRM(vrm, results, video, delta = 0.016) {
     }
   }
 
-  // 3. Smoothed Mirrored Arms, Body & Jiggle Physics
   const smoothedHands = solveMirroredArms(vrm, poseLandmarks, handLandmarksList, handednessList, delta, isMeowing) || [];
 
-  // 4. Both Hands & 3D World-Landmark Finger Tracking
   let detectedHands = [];
   for (let i = 0; i < smoothedHands.length; i++) {
     const { targetSide, lm } = smoothedHands[i];
-    const rawIdx = handednessList.findIndex((h) => (h?.[0]?.categoryName === 'Left' ? 'Right' : 'Left') === targetSide);
-    const worldLm = rawIdx >= 0 ? handWorldList[rawIdx] : null;
-    rigHand(vrm, lm, worldLm, targetSide, delta);
+    rigHand(vrm, lm, targetSide, delta);
     detectedHands.push(targetSide);
   }
 
