@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { animateVRM, triggerMeow } from './faceRig.js?v=15';
+import { animateVRM, triggerMeow } from './faceRig.js?v=16';
 
 const statusEl = document.getElementById('status');
 const setStatus = (msg) => { statusEl.textContent = msg; console.log(msg); };
@@ -101,8 +101,8 @@ loader.load(
 
     const leftArm = vrm.humanoid.getNormalizedBoneNode('leftUpperArm');
     const rightArm = vrm.humanoid.getNormalizedBoneNode('rightUpperArm');
-    if (leftArm) leftArm.rotation.z = 1.25;
-    if (rightArm) rightArm.rotation.z = -1.25;
+    if (leftArm) leftArm.rotation.z = 1.28;
+    if (rightArm) rightArm.rotation.z = -1.28;
 
     scene.add(vrm.scene);
     currentVrm = vrm;
