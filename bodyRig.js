@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 class OneEuroFilter {
-  constructor(minCutoff = 1.4, beta = 0.04, dCutoff = 1.0) {
+  constructor(minCutoff = 0.7, beta = 0.01, dCutoff = 1.0) {
     this.minCutoff = minCutoff;
     this.beta = beta;
     this.dCutoff = dCutoff;
@@ -17,6 +17,11 @@ class OneEuroFilter {
       this.xPrev = x;
       return x;
     }
+    if (Math.abs(x - this.xPrev) > 0.35) {
+      this.xPrev = x;
+      this.dxPrev = 0;
+      return x;
+    }
     const dx = (x - this.xPrev) / Math.max(dt, 1e-4);
     const edx = this.dxPrev + this.alpha(this.dCutoff, dt) * (dx - this.dxPrev);
     this.dxPrev = edx;
@@ -28,7 +33,7 @@ class OneEuroFilter {
 }
 
 const landmarkFilters = new Map();
-function smoothLandmarks(keyPrefix, landmarks, dt, minCutoff = 1.6, beta = 0.05) {
+function smoothLandmarks(keyPrefix, landmarks, dt, minCutoff = 0.7, beta = 0.01) {
   if (!landmarks) return null;
   return landmarks.map((pt, idx) => {
     const k = `${keyPrefix}_${idx}`;
@@ -79,7 +84,7 @@ let swayVelX = 0;
 let swayPosX = 0;
 
 export function solveMirroredArms(vrm, rawPoseLm, rawHandList, handednessList, delta, isMeowing = false) {
-  const lm = smoothLandmarks('pose', rawPoseLm, delta, 1.35, 0.045);
+  const lm = smoothLandmarks('pose', rawPoseLm, delta, 0.65, 0.012);
 
   let leftHand2D = null;
   let rightHand2D = null;
@@ -89,9 +94,8 @@ export function solveMirroredArms(vrm, rawPoseLm, rawHandList, handednessList, d
     for (let i = 0; i < rawHandList.length; i++) {
       const label = handednessList[i]?.[0]?.categoryName;
       if (label !== 'Left' && label !== 'Right') continue;
-      // Mirror: your right hand drives the avatar's left
       const targetSide = label === 'Left' ? 'Right' : 'Left';
-      const sLm = smoothLandmarks(`hand_${targetSide}`, rawHandList[i], delta, 2.0, 0.09);
+      const sLm = smoothLandmarks(`hand_${targetSide}`, rawHandList[i], delta, 0.9, 0.02);
       smoothedHands.push({ targetSide, lm: sLm, rawIndex: i });
       if (targetSide === 'Left') leftHand2D = sLm;
       if (targetSide === 'Right') rightHand2D = sLm;
@@ -136,14 +140,12 @@ export function solveMirroredArms(vrm, rawPoseLm, rawHandList, handednessList, d
   const chest = vrm.humanoid.getNormalizedBoneNode('chest');
   const upperChest = vrm.humanoid.getNormalizedBoneNode('upperChest');
 
-  // Stronger torso motion so spring bones (hair / chest / skirt) get excited
-  slerpEuler(spine, bouncePosY * 1.05, bodyTwist * 0.45, -shoulderTilt * 0.4 + swayPosX * 0.55, 18, delta);
-  slerpEuler(chest, bouncePosY * 1.55, bodyTwist * 0.5, -shoulderTilt * 0.4 + swayPosX * 0.95, 20, delta);
+  slerpEuler(spine, bouncePosY * 1.05, bodyTwist * 0.45, -shoulderTilt * 0.4 + swayPosX * 0.55, 12, delta);
+  slerpEuler(chest, bouncePosY * 1.55, bodyTwist * 0.5, -shoulderTilt * 0.4 + swayPosX * 0.95, 13, delta);
   if (upperChest) {
-    slerpEuler(upperChest, bouncePosY * 1.85, bodyTwist * 0.22, swayPosX * 1.25, 22, delta);
+    slerpEuler(upperChest, bouncePosY * 1.85, bodyTwist * 0.22, swayPosX * 1.25, 14, delta);
   }
 
-  // Avatar LEFT arm ← person's RIGHT side (mirror)
   const lUpper = vrm.humanoid.getNormalizedBoneNode('leftUpperArm');
   const lLower = vrm.humanoid.getNormalizedBoneNode('leftLowerArm');
   const lWristPos = leftHand2D?.[0] || (visible(rWr) && rWr.y < 0.97 ? rWr : null);
@@ -158,26 +160,25 @@ export function solveMirroredArms(vrm, rawPoseLm, rawHandList, handednessList, d
     const forwardReach = lWristPos
       ? THREE.MathUtils.clamp((0.9 - lWristPos.y) * 1.0 + Math.max(0, 0.3 - dx) * 1.25, 0.04, 1.1)
       : 0.1;
-    slerpEuler(lUpper, 0.1 * forwardReach, -forwardReach, zRot, 16, delta);
+    slerpEuler(lUpper, 0.1 * forwardReach, -forwardReach, zRot, 9, delta);
 
     if (lLower) {
       if (lWristPos && lElbowPos) {
         const bend = jointCurl(rSh, lElbowPos, lWristPos);
         const minBend = THREE.MathUtils.clamp((rSh.y + 0.2 - lWristPos.y) * 1.85, 0.15, 1.9);
-        slerpEuler(lLower, 0, -Math.max(bend, minBend), -0.05, 18, delta);
+        slerpEuler(lLower, 0, -Math.max(bend, minBend), -0.05, 11, delta);
       } else if (lWristPos) {
         const bend = THREE.MathUtils.clamp((rSh.y + 0.26 - lWristPos.y) * 2.15, 0.3, 2.0);
-        slerpEuler(lLower, 0, -bend, -0.05, 18, delta);
+        slerpEuler(lLower, 0, -bend, -0.05, 11, delta);
       } else {
-        slerpEuler(lLower, 0, -0.2, -0.04, 12, delta);
+        slerpEuler(lLower, 0, -0.2, -0.04, 9, delta);
       }
     }
   } else if (lUpper) {
-    slerpEuler(lUpper, 0.04, -0.08, -1.3, 9, delta);
-    if (lLower) slerpEuler(lLower, 0, -0.16, -0.04, 9, delta);
+    slerpEuler(lUpper, 0.04, -0.08, -1.3, 7, delta);
+    if (lLower) slerpEuler(lLower, 0, -0.16, -0.04, 7, delta);
   }
 
-  // Avatar RIGHT arm ← person's LEFT side (mirror)
   const rUpper = vrm.humanoid.getNormalizedBoneNode('rightUpperArm');
   const rLower = vrm.humanoid.getNormalizedBoneNode('rightLowerArm');
   const rWristPos = rightHand2D?.[0] || (visible(lWr) && lWr.y < 0.97 ? lWr : null);
@@ -192,23 +193,23 @@ export function solveMirroredArms(vrm, rawPoseLm, rawHandList, handednessList, d
     const forwardReach = rWristPos
       ? THREE.MathUtils.clamp((0.9 - rWristPos.y) * 1.0 + Math.max(0, 0.3 - dx) * 1.25, 0.04, 1.1)
       : 0.1;
-    slerpEuler(rUpper, 0.1 * forwardReach, forwardReach, zRot, 16, delta);
+    slerpEuler(rUpper, 0.1 * forwardReach, forwardReach, zRot, 9, delta);
 
     if (rLower) {
       if (rWristPos && rElbowPos) {
         const bend = jointCurl(lSh, rElbowPos, rWristPos);
         const minBend = THREE.MathUtils.clamp((lSh.y + 0.2 - rWristPos.y) * 1.85, 0.15, 1.9);
-        slerpEuler(rLower, 0, Math.max(bend, minBend), 0.05, 18, delta);
+        slerpEuler(rLower, 0, Math.max(bend, minBend), 0.05, 11, delta);
       } else if (rWristPos) {
         const bend = THREE.MathUtils.clamp((lSh.y + 0.26 - rWristPos.y) * 2.15, 0.3, 2.0);
-        slerpEuler(rLower, 0, bend, 0.05, 18, delta);
+        slerpEuler(rLower, 0, bend, 0.05, 11, delta);
       } else {
-        slerpEuler(rLower, 0, 0.2, 0.04, 12, delta);
+        slerpEuler(rLower, 0, 0.2, 0.04, 9, delta);
       }
     }
   } else if (rUpper) {
-    slerpEuler(rUpper, 0.04, 0.08, 1.3, 9, delta);
-    if (rLower) slerpEuler(rLower, 0, 0.16, 0.04, 9, delta);
+    slerpEuler(rUpper, 0.04, 0.08, 1.3, 7, delta);
+    if (rLower) slerpEuler(rLower, 0, 0.16, 0.04, 7, delta);
   }
 
   return smoothedHands;
@@ -231,7 +232,7 @@ export function rigHand(vrm, lm, targetSide, delta) {
     const wristBendZ = THREE.MathUtils.clamp((-palmVecY - 0.05) * 1.15, -0.6, 0.6) * curlSign;
     const wristTwistX = THREE.MathUtils.clamp(Math.atan2(acrossZ, Math.max(0.02, Math.abs(acrossX))) * 0.75, -0.75, 0.75) * (isLeft ? 1 : -1);
     const wristSideY = THREE.MathUtils.clamp(palmVecX * 1.25, -0.5, 0.5);
-    slerpEuler(wristBone, wristTwistX, wristSideY, wristBendZ, 20, delta);
+    slerpEuler(wristBone, wristTwistX, wristSideY, wristBendZ, 12, delta);
   }
 
   const fingerChains = [
@@ -250,9 +251,9 @@ export function rigHand(vrm, lm, targetSide, delta) {
     if (name === 'Index') spreadY = THREE.MathUtils.clamp((pts[5].x - pts[9].x) * 1.5, -0.28, 0.28);
     if (name === 'Little') spreadY = THREE.MathUtils.clamp((pts[17].x - pts[13].x) * 1.5, -0.28, 0.28);
 
-    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Proximal`), 0, spreadY, proxCurl * curlSign, 26, delta);
-    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Intermediate`), 0, 0, interCurl * curlSign, 26, delta);
-    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Distal`), 0, 0, distCurl * curlSign, 26, delta);
+    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Proximal`), 0, spreadY, proxCurl * curlSign, 14, delta);
+    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Intermediate`), 0, 0, interCurl * curlSign, 14, delta);
+    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Distal`), 0, 0, distCurl * curlSign, 14, delta);
   }
 
   const thumbProx = jointCurl(pts[0], pts[1], pts[2]) * 0.8;
@@ -264,11 +265,11 @@ export function rigHand(vrm, lm, targetSide, delta) {
     0.38 * thumbProx,
     0.48 * thumbProx * curlSign,
     0.58 * thumbProx * curlSign,
-    26,
+    14,
     delta
   );
-  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}ThumbIntermediate`), 0, 0, thumbInter * 0.95 * curlSign, 26, delta);
-  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}ThumbDistal`), 0, 0, thumbDist * 0.95 * curlSign, 26, delta);
+  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}ThumbIntermediate`), 0, 0, thumbInter * 0.95 * curlSign, 14, delta);
+  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}ThumbDistal`), 0, 0, thumbDist * 0.95 * curlSign, 14, delta);
 }
 
 export function relaxHand(vrm, targetSide, delta) {
@@ -276,15 +277,15 @@ export function relaxHand(vrm, targetSide, delta) {
   const prefix = isLeft ? 'left' : 'right';
   const curlSign = isLeft ? -1 : 1;
 
-  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}Hand`), 0, 0, 0, 8, delta);
+  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}Hand`), 0, 0, 0, 6, delta);
   const fingers = ['Index', 'Middle', 'Ring', 'Little'];
   fingers.forEach((name, idx) => {
     const restCurl = 0.14 + idx * 0.04;
-    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Proximal`), 0, 0, restCurl * curlSign, 8, delta);
-    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Intermediate`), 0, 0, restCurl * 1.1 * curlSign, 8, delta);
-    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Distal`), 0, 0, restCurl * 0.8 * curlSign, 8, delta);
+    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Proximal`), 0, 0, restCurl * curlSign, 6, delta);
+    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Intermediate`), 0, 0, restCurl * 1.1 * curlSign, 6, delta);
+    slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}${name}Distal`), 0, 0, restCurl * 0.8 * curlSign, 6, delta);
   });
-  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}ThumbProximal`), 0.1, 0.15 * curlSign, 0.2 * curlSign, 8, delta);
-  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}ThumbIntermediate`), 0, 0, 0.15 * curlSign, 8, delta);
-  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}ThumbDistal`), 0, 0, 0.1 * curlSign, 8, delta);
+  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}ThumbProximal`), 0.1, 0.15 * curlSign, 0.2 * curlSign, 6, delta);
+  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}ThumbIntermediate`), 0, 0, 0.15 * curlSign, 6, delta);
+  slerpEuler(vrm.humanoid.getNormalizedBoneNode(`${prefix}ThumbDistal`), 0, 0, 0.1 * curlSign, 6, delta);
 }
