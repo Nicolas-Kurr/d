@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { animateVRM, triggerMeow } from './faceRig.js?v=20';
+import { animateVRM, triggerMeow } from './faceRig.js?v=21';
 
 const statusEl = document.getElementById('status');
 const setStatus = (msg) => { statusEl.textContent = msg; console.log(msg); };
@@ -76,7 +76,6 @@ function animate() {
       }
     }
     animateVRM(currentVrm, results, video, delta);
-    // One update: spring bones need the full skeleton (do not removeUnnecessaryJoints)
     currentVrm.update(delta);
   }
 
@@ -93,7 +92,7 @@ loader.load(
   (gltf) => {
     const vrm = gltf.userData.vrm;
     VRMUtils.removeUnnecessaryVertices(gltf.scene);
-    // NOTE: do NOT call removeUnnecessaryJoints — it breaks spring-bone chains
+    // Do NOT call removeUnnecessaryJoints — it breaks spring-bone chains
     VRMUtils.rotateVRM0(vrm);
 
     if (vrm.springBoneManager) {
